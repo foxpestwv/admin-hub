@@ -466,7 +466,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.15.14";
+const APP_VERSION = "6.15.15";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -7464,6 +7464,7 @@ async function handleAction(a,v,el,e){
   if(a==="del-tech-account") { delTechAccount(parseInt(v)); return; }
   if(a==="reset-tech-pin") { resetTechPin(parseInt(v)); return; }
   if(a==="assign-truck") { assignTruck(parseInt(v), el.value); return; }
+  if(a==="send-invite") { await sendTechInvite(parseInt(v)); return; }
   if(a==="send-login-email") { sendLoginEmail("tech", parseInt(v)); return; }
   if(a==="send-mgr-login-email") { sendLoginEmail("manager", parseInt(v)); return; }
   if(a==="ti-add-prod") { tiAddProd(); return; }
@@ -14891,6 +14892,26 @@ async function submitRAForm(){
     dragType=null; dragIdx=null; dragCatId=null;
   });
 })();
+
+// Invite button on a technician: the same welcome email managers get, with this branch's name and a temporary PIN
+async function sendTechInvite(idx){
+  var acct = S.techAccounts[idx];
+  if(!acct){ showToast("Account not found."); return; }
+  if(!acct.email){ alert("No email address is set for "+acct.name+". Add their email first."); return; }
+  if(!(acct.isTemp && tmpPinOf(acct))){
+    // a PIN that is already in use (or was created in an earlier session) can't be shown again, so a new temporary one is made
+    var msg = acct.isTemp ? "The temporary PIN for "+acct.name+" can't be shown again." : acct.name+" has already set their own PIN.";
+    if(!confirm(msg+"\n\nSet a new temporary PIN and send them the invite?")) return;
+    var np = prompt("New temporary PIN for "+acct.name+" (exactly 4 digits):");
+    if(!/^[0-9]{4}$/.test(np||"")){ alert("The temporary PIN must be exactly 4 digits - the login keypad only accepts 4."); return; }
+    acct.pin = ""; acct.tempPin = np; acct.isTemp = true; acct.needsReset = false;
+    S.techAccounts[idx] = acct; save();
+    await saveAccountsToSheet();
+  }
+  showToast("Sending invite...");
+  var res = await saSendWelcome(acct, S.branchName || "your branch");
+  showToast(res.ok ? "Invite sent to "+acct.email+" ✓" : (res.error==="nopin" ? "Couldn't send: use Reset PIN first, then Invite" : "Invite didn't send: "+res.error));
+}
 
 async function sendLoginEmail(role, idx){
   const acct = role==="manager" ? S.managers[idx] : S.techAccounts[idx];
