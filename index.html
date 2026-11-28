@@ -466,7 +466,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.15.11";
+const APP_VERSION = "6.15.13";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -4749,7 +4749,7 @@ async function gs(fn, data){
             });
           }).reduce(function(a,b){ return a.concat(b); }, []);
         }
-        if(coBranch) coData = coData.filter(function(c){ return !c.branch||c.branch===coBranch; });
+        if(coBranch) coData = coData.filter(function(c){ return (c.branch||"willamette")===coBranch; });
         return {checkouts: coData};
       }
       case "getProducts": {
@@ -4888,7 +4888,7 @@ async function gs(fn, data){
       }
       case "logAdjustment": {
         var adjId = data.id||"adj_"+Date.now();
-        await fbSet("adjustmentLog", adjId, Object.assign({}, data, {id:adjId}));
+        await fbSet("adjustmentLog", adjId, Object.assign({}, data, {id:adjId, branch:data.branch||S.branch||"willamette"}));
         // Update cache
         if(S._cachedAdjLog){
           S._cachedAdjLog.unshift([data.date,data.product,data.unit,data.qtyBefore,data.qtyAfter,data.change,data.tech,data.reason]);
@@ -4899,6 +4899,8 @@ async function gs(fn, data){
         await initFirebase();
         var logSnap = await _db.collection("adjustmentLog").get();
         var logDocs = logSnap.docs.map(function(d){ return d.data(); });
+        var logBranch = (data&&data.branch)||S.branch;
+        if(logBranch && logBranch!=="all") logDocs = logDocs.filter(function(o){ return (o.branch||"willamette")===logBranch; });
         // Sort by date descending in memory
         logDocs.sort(function(a,b){ return (b.date||"").localeCompare(a.date||""); });
         if(logDocs.length > 500) logDocs = logDocs.slice(0,500);
@@ -4941,7 +4943,7 @@ async function gs(fn, data){
         });
         // Filter by branch
         var pendBranch3 = data&&data.branch;
-        if(pendBranch3) parsedPend = parsedPend.filter(function(o){ return !o.branch||o.branch===pendBranch3; });
+        if(pendBranch3) parsedPend = parsedPend.filter(function(o){ return (o.branch||"willamette")===pendBranch3; });
         return {orders: parsedPend};
       }
       case "savePendingOrder":
@@ -4976,7 +4978,7 @@ async function gs(fn, data){
       }
       case "addOrderHistory": {
         var ohId2 = "oh_"+Date.now();
-        await fbSet("orderHistory", ohId2, Object.assign({}, data, {id:ohId2, date:new Date().toISOString()}));
+        await fbSet("orderHistory", ohId2, Object.assign({}, data, {id:ohId2, branch:data.branch||S.branch||"willamette", date:new Date().toISOString()}));
         return {ok:true, id:ohId2};
       }
       case "getOrderHistory": {
@@ -4985,7 +4987,7 @@ async function gs(fn, data){
         var ohDocs = ohSnap.docs.map(function(d){ return d.data(); });
         // Filter by branch
         var ohBranch = data&&data.branch;
-        if(ohBranch) ohDocs = ohDocs.filter(function(o){ return !o.branch||o.branch===ohBranch; });
+        if(ohBranch) ohDocs = ohDocs.filter(function(o){ return (o.branch||"willamette")===ohBranch; });
         ohDocs.sort(function(a,b){ return (b.date||"").localeCompare(a.date||""); });
         ohDocs.forEach(function(doc){
           if(typeof doc.items==="string") try{ doc.items=JSON.parse(doc.items); }catch(e){ doc.items=[]; }
@@ -4997,7 +4999,7 @@ async function gs(fn, data){
         var ohSnap2 = await _db.collection("orderHistory").get();
         var ohDocs2 = ohSnap2.docs.map(function(d){ return d.data(); });
         var ohBranch2 = data&&data.branch;
-        if(ohBranch2) ohDocs2 = ohDocs2.filter(function(o){ return !o.branch||o.branch===ohBranch2; });
+        if(ohBranch2) ohDocs2 = ohDocs2.filter(function(o){ return (o.branch||"willamette")===ohBranch2; });
         // Convert to array format analytics expects: [date, orderId, tech, product, qty, unit]
         var ohRows = [];
         ohDocs2.forEach(function(doc){
@@ -5050,7 +5052,7 @@ async function gs(fn, data){
           if(typeof rec.items === "string") try{ rec.items = JSON.parse(rec.items); }catch(e){ rec.items=[]; }
           if(typeof rec.receivedItems === "string") try{ rec.receivedItems = JSON.parse(rec.receivedItems); }catch(e){ rec.receivedItems={}; }
           return rec;
-        }).filter(function(r){ return !r.branch||r.branch===roBranch; });
+        }).filter(function(r){ return (r.branch||"willamette")===roBranch; });
         return {orders: roData};
       }
       case "saveSignRequest": {
@@ -5107,7 +5109,7 @@ async function gs(fn, data){
           if(typeof rec.scores === "string") try{ rec.scores = JSON.parse(rec.scores); }catch(e){ rec.scores={}; }
           if(typeof rec.comments === "string") try{ rec.comments = JSON.parse(rec.comments); }catch(e){ rec.comments={}; }
           return rec;
-        }).filter(function(r){ return !inspBranch || !r.branch || r.branch===inspBranch; });
+        }).filter(function(r){ return !inspBranch || (r.branch||"willamette")===inspBranch; });
         return {inspections: inspData};
       }
       case "saveInspectionPdf": {
@@ -5261,7 +5263,7 @@ async function gs(fn, data){
         var srDocs = srSnap.docs.map(function(d){ return Object.assign({_id:d.id},d.data()); });
         // Filter by branch
         var srBranch = data&&data.branch;
-        if(srBranch) srDocs = srDocs.filter(function(r){ return !r.branch||r.branch===srBranch; });
+        if(srBranch) srDocs = srDocs.filter(function(r){ return (r.branch||"willamette")===srBranch; });
         srDocs.sort(function(a,b){ return (b.createdAt||b.date||"").localeCompare(a.createdAt||a.date||""); });
         return {signRequests: srDocs};
       }
@@ -5328,6 +5330,12 @@ async function gs(fn, data){
         await initFirebase();
         var oooSnap = await _db.collection("oooForms").get();
         var oooForms = oooSnap.docs.map(function(d){ return d.data(); });
+        // Only this branch's forms. An older form with no branch tag belongs to Willamette, or to whichever branch has that technician.
+        var oooBranch = (data&&data.branch)||S.branch;
+        if(oooBranch && oooBranch!=="all"){
+          var myTechs = (S.techAccounts||[]).map(function(t){ return String(t.name||"").toLowerCase(); });
+          oooForms = oooForms.filter(function(f){ return f.branch ? f.branch===oooBranch : (oooBranch==="willamette" || myTechs.indexOf(String(f.techName||"").toLowerCase())>=0); });
+        }
         // Sort by createdAt descending in JS
         oooForms.sort(function(a,b){ return (b.createdAt||"").localeCompare(a.createdAt||""); });
         // Cache for badge counts
@@ -5822,7 +5830,7 @@ async function syncFromSheet(){
     if(insp&&insp.inspections){
       // Filter inspections by branch
       var branchInsp = (insp.inspections||[]).filter(function(r){
-        return !r.branch || r.branch===(S.branch||"willamette");
+        return (r.branch||"willamette")===(S.branch||"willamette");
       });
       S.inspections = branchInsp;
       lsSet("hub:inspections",S.inspections);
@@ -6947,7 +6955,7 @@ async function handleAction(a,v,el,e){
     var newForm = {
       id:"ooo_"+Date.now(), techName:techSel.value, techEmail:techAcc?techAcc.email:"",
       quarter:qSel?qSel.value:"Q"+(Math.ceil((new Date().getMonth()+1)/3))+" "+new Date().getFullYear(),
-      createdBy:S.managerName, createdAt:new Date().toISOString(), status:"Sent"
+      createdBy:S.managerName, createdAt:new Date().toISOString(), status:"Sent", branch:S.branch||"willamette"
     };
     gs("saveOOOForm", newForm).then(function(){
       // Email tech
@@ -10415,7 +10423,7 @@ async function renderOOOManager(pg){
     var forms = result && result.forms ? result.forms : [];
     // Filter by current branch
     var myBranch2 = S.branch||"willamette";
-    forms = forms.filter(function(f){ return !f.branch||f.branch===myBranch2; });
+    forms = forms.filter(function(f){ return (f.branch||"willamette")===myBranch2; });
     var listDiv = document.getElementById("ooo-list");
     if(!listDiv) return;
 
@@ -10454,7 +10462,7 @@ async function renderOOOTech(pg){
     var myName2 = S.currentTech||S.managerName||"";
     var myBranch = S.branch||"willamette";
     var myForms = forms.filter(function(f){ 
-      return f.techName===myName2 && f.status!=="Archived" && (!f.branch||f.branch===myBranch); 
+      return f.techName===myName2 && f.status!=="Archived" && ((f.branch||"willamette")===myBranch); 
     });
     var listDiv = document.getElementById("ooo-tech-list");
     if(!listDiv) return;
@@ -11970,7 +11978,7 @@ function renderRestock(){
 
   // Menu view
   // Filter by current branch
-  S.restockOrders = (S.restockOrders||[]).filter(function(o){ return !o.branch||o.branch===(S.branch||"willamette"); });
+  S.restockOrders = (S.restockOrders||[]).filter(function(o){ return (o.branch||"willamette")===(S.branch||"willamette"); });
   const pending = S.restockOrders.filter(function(o){ return o.status==="Pending"||o.status==="Partial"; });
   pg.innerHTML = "<h2 style='font-size:20px;font-weight:700;margin-bottom:6px;'>Restock Orders</h2>"
     +"<p style='color:#475569;font-size:13px;margin-bottom:24px;'>Manage warehouse restocking for "+(S.branchName||"Willamette Valley")+".</p>"
