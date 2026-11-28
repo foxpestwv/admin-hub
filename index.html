@@ -466,7 +466,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.15.13";
+const APP_VERSION = "6.15.14";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -5775,7 +5775,9 @@ async function syncFromSheet(){
       var srResult = await gs("getSignRequestsServer", _syncBranch);
       var srArr = srResult && (srResult.signRequests || srResult.requests || []);
       if(srArr && srArr.length >= 0){
-        S.signRequests = srArr.map(function(r){
+        // A leftover record with no status and no document name is not a real request: it used to count as "Pending" here
+        // and then vanish when the Signatures page loaded, so the red badge came back at every sign-in
+        S.signRequests = srArr.filter(function(r){ return r && (r.status || r.docName); }).map(function(r){
           // Use Object.assign to preserve ALL fields from Firebase
           return Object.assign({}, r, {
             id: r.id||r._id,
@@ -13267,7 +13269,7 @@ async function renderSign(skipReload){
             sr.raData = local.raData;
           }
         });
-        S.signRequests = sheetReqs;
+        S.signRequests = sheetReqs.filter(function(r){ return r && (r.status || r.docName); });
         lsSet("hub:signRequests", S.signRequests);
       }
     } catch(e){ console.warn("Load sign requests:", e); }
