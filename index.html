@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.0";
+const APP_VERSION = "6.16.1";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -11608,9 +11608,10 @@ async function tiSubmit(){
   var inv = S.truckInventories[techName];
   inv.truck = truck;
 
-  // Read current qty values from inputs
+  // Read the typed counts into a copy first: nothing on the technician's screen changes until the count is really saved
   var variances = [];
-  (inv.products||[]).forEach(function(p, i){
+  var newProducts = (inv.products||[]).map(function(p, i){
+    var np = Object.assign({}, p);
     var inp = document.getElementById("ti-qty-"+i);
     if(inp){
       var newQty = parseInt(inp.value)||0;
@@ -11619,25 +11620,35 @@ async function tiSubmit(){
       if(prev > 0 && newQty < prev * 0.5){
         variances.push({name:p.name, prev:prev, current:newQty, unit:p.unit, drop:Math.round((1-(newQty/prev))*100)});
       }
-      p.prevQty = prev;
-      p.qty = newQty;
+      np.prevQty = prev;
+      np.qty = newQty;
     }
+    return np;
   });
+  var submittedAt = new Date().toISOString();
 
-  inv.lastSubmit = new Date().toISOString();
-  save();
-
-  // Log to Firebase & sheet BEFORE re-rendering
+  // Save to the database BEFORE telling the technician it worked. A failed save used to be hidden, so the count looked
+  // submitted on the phone while the manager never received it (and showed the technician as overdue).
+  var saved = false, saveErr = "";
   try {
-    await gs("logTruckInventoryServer", {
+    var logRes = await gs("logTruckInventoryServer", {
       techName: techName,
       truck: truck || inv.truck || "",
       branch: S.branch || "willamette",
-      products: inv.products || [],
-      lastSubmit: inv.lastSubmit,
-      date: inv.lastSubmit
+      products: newProducts,
+      lastSubmit: submittedAt,
+      date: submittedAt
     });
-  } catch(e){ console.warn("Firebase truck inventory log:", e); }
+    saved = !(logRes && logRes.ok===false);
+    if(!saved) saveErr = (logRes && logRes.error) || "";
+  } catch(e){ saveErr = e.message || String(e); console.warn("Truck inventory save:", e); }
+  if(!saved){
+    alert("Your count was NOT saved, so your manager has not received it.\n\nCheck your connection and tap Submit again. If it keeps failing, tell your manager."+(saveErr ? "\n\n("+saveErr+")" : ""));
+    return;
+  }
+  inv.products = newProducts;
+  inv.lastSubmit = submittedAt;
+  save();
 
   // Second sheet log removed - was creating UNKNOWN records in Firebase
 
