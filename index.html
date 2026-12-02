@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.10";
+const APP_VERSION = "6.16.11";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -15534,6 +15534,20 @@ function showWelcomeSplash(){
 // Show login right away from cached data
 var dbg = document.getElementById("debug");
 if(dbg) dbg.textContent = "Initializing...";
+
+// Keep watching for a newer version while the app stays open (the check used to run only at load and sign-in),
+// and tell a device that just picked up a new version.
+(function(){
+  if(isScanPage()) return;
+  function watch(){ try { if(!document.hidden && S && S.role) checkForUpdates(true); } catch(e){} }
+  setInterval(watch, 5*60*1000);
+  document.addEventListener("visibilitychange", function(){ if(!document.hidden) setTimeout(watch, 800); });
+  try {
+    var lastV = localStorage.getItem("hub:lastVersion");
+    if(lastV && lastV!==APP_VERSION && !isDevCopy()) setTimeout(function(){ showToast("Updated to version "+APP_VERSION+" \u2713"); }, 3500);
+    localStorage.setItem("hub:lastVersion", APP_VERSION);
+  } catch(e){}
+})();
 
 // Initialize Firebase and sync accounts in background - don't block UI
 setTimeout(function(){
