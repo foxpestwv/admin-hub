@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.17";
+const APP_VERSION = "6.16.18";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -10057,6 +10057,7 @@ function filterProductList(){
   var prods = S.products.filter(function(p){
     if(starredOnly && !S.starredProducts[p.id]) return false;
     if(search && p.name.toLowerCase().indexOf(search)===-1) return false;
+    if(S.role!=="manager" && !search && p.hideFromCheckout) return false;     // same rule as the main checkout list
     return true;
   }).sort(function(a,b){ return a.name.localeCompare(b.name); });
 
