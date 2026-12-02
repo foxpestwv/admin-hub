@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.8";
+const APP_VERSION = "6.16.9";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -5047,8 +5047,9 @@ async function gs(fn, data){
 
       // ── RESTOCK ORDERS ────────────────────────────────────────────────────────
       case "saveRestockOrder": {
-        var rid = data.id || "ro_"+Date.now();
-        await fbSet("restockOrders", rid, Object.assign({}, data, {id:rid, branch:data.branch||"willamette", updatedAt:new Date().toISOString()}));
+        var roIn = (data && data.order) ? data.order : data;
+        var rid = roIn.id || "ro_"+Date.now();
+        await fbSet("restockOrders", rid, Object.assign({}, roIn, {id:rid, branch:roIn.branch||data.branch||S.branch||"willamette", updatedAt:new Date().toISOString()}));
         return {ok:true, id:rid};
       }
       case "getRestockOrders": {
@@ -5057,6 +5058,7 @@ async function gs(fn, data){
         var roBranch = (data&&data.branch)||"willamette";
         var roData = roSnap.docs.map(function(d){
           var rec = d.data();
+          if(rec.order && typeof rec.order==="object" && !rec.items){ rec = Object.assign({}, rec.order, {id:rec.id||rec.order.id, branch:rec.branch||rec.order.branch}); }
           if(typeof rec.items === "string") try{ rec.items = JSON.parse(rec.items); }catch(e){ rec.items=[]; }
           if(typeof rec.receivedItems === "string") try{ rec.receivedItems = JSON.parse(rec.receivedItems); }catch(e){ rec.receivedItems={}; }
           return rec;
@@ -5073,7 +5075,11 @@ async function gs(fn, data){
         return {ok:true};
       }
       case "updateRestockOrder": {
-        await fbUpdate("restockOrders", data.id, Object.assign({}, data, {updatedAt:new Date().toISOString()}));
+        var roUpId = data.id || data.orderId;
+        if(!roUpId) return {ok:false, error:"Missing restock order id"};
+        var roUp = Object.assign({}, data, {id:roUpId, updatedAt:new Date().toISOString()});
+        delete roUp.orderId;
+        await fbSet("restockOrders", roUpId, roUp);
         return {ok:true};
       }
 
@@ -12263,7 +12269,7 @@ function renderRestockSend(pg){
 }
 
 function renderRestockReceive(pg){
-  const pending = S.restockOrders.filter(function(o){ return o.status==="Pending"||o.status==="Partial"||o.status==="Backordered"; });
+  const pending = S.restockOrders.filter(function(o){ return (o.branch||"willamette")===(S.branch||"willamette") && (o.status==="Pending"||o.status==="Partial"||o.status==="Backordered"); });
   if(pending.length===0){
     pg.innerHTML = "<div style='display:flex;gap:10px;align-items:center;margin-bottom:16px;'>"
       +"<button class='btn bg' data-a='restock-view' data-v='menu'>Back</button>"
@@ -12381,7 +12387,7 @@ async function restockSendEmail(){
 
   const date = new Date().toISOString();
   const orderId = "RST-"+Date.now();
-  const order = {id:orderId,date,sentBy:S.managerName,items:selectedItems,status:"Pending",notes};
+  const order = {id:orderId,date,sentBy:S.managerName,items:selectedItems,status:"Pending",notes,branch:(S.branch||"willamette")};
   S.restockOrders.unshift(order);
   save();
   // Save to restock orders sheet
@@ -12472,7 +12478,8 @@ async function restockSubmitReceive(){
       sentBy:S.managerName,
       items:backordered,
       status:"Backordered",
-      notes:"Backordered from Order "+order.id.slice(-6)
+      notes:"Backordered from Order "+order.id.slice(-6),
+      branch:(order.branch||S.branch||"willamette")
     };
     S.restockOrders.unshift(backOrder);
   }
