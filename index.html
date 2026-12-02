@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.11";
+const APP_VERSION = "6.16.12";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -4312,7 +4312,43 @@ function initFirebase(){
 }
 
 // ─── Auto Update Check ───────────────────────────────────────────────────────
+// Shows the orange banner. It stays until the person taps Update Now (there is no dismiss button).
+function showUpdateBanner(note){
+  if(document.getElementById("update-banner")) return;
+  var banner = document.createElement("div");
+  banner.id = "update-banner";
+  banner.style.cssText = "position:fixed;top:0;left:0;right:0;background:#f59e0b;color:#000;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;z-index:2147483000;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.4);";
+  var msg = document.createElement("span");
+  msg.textContent = "Update available" + (note ? " \u2014 " + note : "");
+  var btn = document.createElement("button");
+  btn.textContent = "Update Now";
+  btn.style.cssText = "background:#000;color:#f59e0b;border:none;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px;";
+  btn.onclick = function(){ window.location.href = window.location.pathname + "?v=" + Date.now(); };
+  banner.appendChild(msg);
+  banner.appendChild(btn);
+  document.body.prepend(banner);
+}
+// Looks at the published app file itself for its version number: no database, no sign-in, no permissions needed.
 async function checkForUpdates(silent){
+  if(isDevCopy()) return;
+  if(document.getElementById("update-banner")) return;       // already showing; it stays until Update Now
+  try {
+    if(/^https?:/i.test(location.protocol)){
+      var r = await fetch(location.origin + location.pathname + "?_=" + Date.now(), {cache:"no-store"});
+      if(r && r.ok){
+        var txt = await r.text();
+        var m = txt.match(/const\s+APP_VERSION\s*=\s*["']([0-9.]+)["']/);
+        if(m){
+          window._latestVersion = m[1];
+          if(versionCmp(APP_VERSION, m[1]) < 0) showUpdateBanner("New features and fixes");
+          return;
+        }
+      }
+    }
+  } catch(e){ console.warn("Update check (page):", e.message); }
+  return checkForUpdatesDb(silent);        // could not read the page: fall back to the version note in the database
+}
+async function checkForUpdatesDb(silent){
   if(isDevCopy()) return;      // the test copy never registers a version or shows the update banner to anyone
   try {
     // Check localStorage FIRST before any network call
@@ -4341,7 +4377,6 @@ async function checkForUpdates(silent){
 
     // Don't show banner if: versions match, already dismissed, or app IS latest
     if(versionCmp(APP_VERSION, latestVersion) >= 0) return;   // up to date (or ahead): no banner
-    if(dismissedVersion === latestVersion) return;
 
     if(latestVersion !== APP_VERSION){
       var existing = document.getElementById("update-banner");
