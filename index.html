@@ -467,7 +467,8 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.12";
+const APP_VERSION = "6.16.13";
+function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -3939,7 +3940,7 @@ async function rsPhoneBoot(code){
       $("rsp-result").textContent = dd.result.text || ""; $("rsp-result").style.color = dd.result.ok ? "#22c55e" : "#fb923c";
       var pr = dd.result.product;
       if(pr){
-        var sc = pr.qty<=0 ? "#ef4444" : pr.qty<=pr.lowAt ? "#f59e0b" : "#22c55e", box = "background:#0a1628;border-radius:10px;padding:10px 6px;";
+        var sc = pr.qty<=0 ? "#ef4444" : isLowStock(pr) ? "#f59e0b" : "#22c55e", box = "background:#0a1628;border-radius:10px;padding:10px 6px;";
         $("rsp-prod").innerHTML = "<div style='margin:10px auto 0;max-width:360px;background:#0f2040;border:1px solid #1e3a5f;border-radius:14px;padding:14px;text-align:left;'>"
           +"<div style='font-size:17px;font-weight:700;'>"+esc(pr.name)+"</div><div style='font-size:12px;color:#94a3b8;margin:2px 0 12px;'>"+esc(pr.category||"No category")+"</div>"
           +"<div style='display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:center;'>"
@@ -4800,6 +4801,8 @@ async function gs(fn, data){
         // Load hidden products for this branch
         var hiddenDoc = await _db.collection("config").doc("hiddenProducts_"+prodBranch).get();
         var hiddenProds = hiddenDoc.exists ? hiddenDoc.data() : {};
+        var lowDoc = await _db.collection("config").doc("lowAt_"+prodBranch).get();
+        var lowOv = lowDoc.exists ? lowDoc.data() : null;
         var parsedProds = (prods||[]).filter(function(p){
           if(data && data.includeHidden) return true;
           return !hiddenProds[p.id||p._id||""];
@@ -4813,7 +4816,8 @@ async function gs(fn, data){
             unit: p.unit||"each",
             category: p.category||"General Pest",
             qty: qty,
-            lowAt: Number(p.lowAt)||0,
+            lowAt: lowOv ? (Number((lowOv.values||{})[pid])||0) : (Number(p.lowAt)||0),
+            lowOv: !!lowOv,
             reorderNote: p.reorderNote||"",
             truckWarnAbove: Number(p.truckWarnAbove)||0,
             createdAt: p.createdAt||"",
@@ -4826,6 +4830,7 @@ async function gs(fn, data){
             unitsPerCase: Number(p.unitsPerCase)||1
           };
         });
+        parsedProds.forEach(function(q){ q.lowOff = q.lowOv && q.lowAt===0; });
         return {products: parsedProds, hiddenCount: Object.keys(hiddenProds).filter(function(k){return hiddenProds[k];}).length};
       }
       case "updateQty": {
@@ -4847,6 +4852,11 @@ async function gs(fn, data){
         return {ok:true};
       }
       case "updateProductField": {
+        if(data.field==="lowAt" && data.lowOv){
+          var lb = data.branch||"willamette", lv = {}; lv[data.id] = Number(data.value)||0;
+          await _db.collection("config").doc("lowAt_"+lb).set({values:lv, updatedAt:new Date().toISOString()}, {merge:true});
+          return {ok:true};
+        }
         var fieldUpdate = {updatedAt: new Date().toISOString()};
         fieldUpdate[data.field] = data.value;
         await fbUpdate("products", data.id, fieldUpdate);
@@ -6853,6 +6863,7 @@ async function handleAction(a,v,el,e){
       var wv = await wvInspectionSettings();
       if(wv) await _db.collection("config").doc("accounts_"+bId).set({cats:wv.cats, inspFields:wv.inspFields, managers:[], techAccounts:[], trucks:[], updatedAt:new Date().toISOString()}, {merge:true});
     } catch(e){ showToast("Branch added, but Willamette's inspection could not be copied: "+e.message); }
+    try { await _db.collection("config").doc("lowAt_"+bId).set({zero:true, values:{}, updatedAt:new Date().toISOString()}); } catch(e){}
     try { var sf = {}; sf[bId] = true; await _db.collection("config").doc("security").set({branches:sf}, {merge:true}); _secureFlags = null; } catch(e){ showToast("Branch added, but it could not be marked secure: "+e.message); }
     showToast(bName+" added ✓ - add its main admin next");
     renderSuperAdmin();
@@ -6864,7 +6875,7 @@ async function handleAction(a,v,el,e){
     await initFirebase();
     await _db.collection("branches").doc(dParts[0]).delete();
     if(!BRANCHES[dParts[0]]){   // a branch added in the app: clear what it left behind, so a new branch with the same name starts clean
-      var leftovers = ["accounts_"+dParts[0], "branchSetup_"+dParts[0]];
+      var leftovers = ["accounts_"+dParts[0], "branchSetup_"+dParts[0], "lowAt_"+dParts[0]];
       for(var li=0; li<leftovers.length; li++){ try { await _db.collection("config").doc(leftovers[li]).delete(); } catch(x){ console.warn("Could not remove "+leftovers[li]+": "+x.message); } }
       try { var sfd = {}; sfd[dParts[0]] = firebase.firestore.FieldValue.delete(); await _db.collection("config").doc("security").set({branches:sfd}, {merge:true}); _secureFlags = null; } catch(x){}
     }
@@ -7092,6 +7103,16 @@ async function handleAction(a,v,el,e){
     try { if(await rsAction(a, v)) return; } catch(err){ console.error("Scan error:", err); showToast("Scan error: "+err.message); return; }
   }
   if(a==="ps-toggle-cat"){ prodSetSetOpen(v, null); return; }
+  if(a==="ps-low-zero"){
+    if(!confirm("Set every product's Low At to 0 for this branch only? Other branches are not affected.")) return;
+    try {
+      await initFirebase();
+      await _db.collection("config").doc("lowAt_"+(S.branch||"willamette")).set({zero:true, values:{}, updatedAt:new Date().toISOString()});
+      (S.products||[]).forEach(function(p){ p.lowAt=0; p.lowOv=true; p.lowOff=true; });
+      save(); showToast("Low threshold set to 0 ✓"); renderSettings();
+    } catch(e){ showToast("Could not save: "+e.message); }
+    return;
+  }
   if(a==="ps-expand-all"){ prodSetSetOpen(null, true); return; }
   if(a==="ps-collapse-all"){ prodSetSetOpen(null, false); return; }
   if(a==="restock-view") { S._restockView=v; renderRestock(); return; }
@@ -7979,7 +8000,7 @@ function renderDash0(){
   if(acct && acct.photo) photo = acct.photo;
 
   // Stats for manager dashboard
-  var low = (S.products||[]).filter(function(p){ return p.qty<=p.lowAt; });
+  var low = (S.products||[]).filter(function(p){ return isLowStock(p); });
   var pend = (S.orders||[]).filter(function(o){ return o.status==="Pending"; }).length;
   var pendSign = (S.signRequests||[]).filter(function(r){ return r.status==="Pending"; }).length;
 
@@ -8023,7 +8044,7 @@ function renderDash0(){
 
   // Add elevated tiles for Lead Technicians
   if(techPerms==="lead"){
-    techTiles.push({icon:"📦", label:"Inventory", tab:"inventory", color:"#1a1a2f", accent:"#6366f1", badge:S.products.filter(function(p){return p.qty<=p.lowAt;}).length});
+    techTiles.push({icon:"📦", label:"Inventory", tab:"inventory", color:"#1a1a2f", accent:"#6366f1", badge:S.products.filter(function(p){return isLowStock(p);}).length});
     techTiles.push({icon:"📥", label:"Orders", tab:"orders", color:"#2f1a0a", accent:"#f59e0b", badge:S.orders.filter(function(o){return o.status==="Pending";}).length});
     techTiles.push({icon:"🚛", label:"Fleet", tab:"inspect", color:"#1a2f2f", accent:"#06b6d4", badge:0});
   }
@@ -8512,7 +8533,7 @@ function renderInv(){
   const pg=document.getElementById("pg-inventory");
   if(S.invView==="checkouts"){pg.innerHTML=checkoutHistory();return;}
   const {products}=S;
-  const low=products.filter(p=>p.qty<=p.lowAt);
+  const low=products.filter(p=>isLowStock(p));
   if(!S._invOpenCats) S._invOpenCats = {};
 
   // Group products by category
@@ -8540,7 +8561,7 @@ function renderInv(){
   });
 
   const rows=products.map(p=>{
-    const isLow=p.qty<=p.lowAt;
+    const isLow=isLowStock(p);
     const isR=S._restockId===p.id, isA=S._adjId===p.id;
     let panel="";
     if(isR) panel=`<div style="margin-top:10px;padding-top:10px;border-top:1px solid #1e3a5f;"><div style="display:flex;gap:6px;margin-bottom:6px;"><input type="number" class="inp" id="rst-${p.id}" style="flex:1;padding:7px 10px;font-size:13px;" placeholder="Add ${esc(p.unit)}"><button class="btn bs" style="padding:7px 14px;font-size:13px;" data-a="do-restock" data-v="${p.id}">Add</button><button class="btn bg" style="padding:7px 10px;font-size:13px;" data-a="close-panel">Cancel</button></div><input type="text" class="inp" id="rst-reason-${p.id}" style="font-size:12px;padding:6px 10px;" placeholder="Reason (e.g. Weekly delivery)"></div>`;
@@ -8583,7 +8604,7 @@ function renderInv(){
     catHtml = filteredProds.sort(function(a,b){return a.name.localeCompare(b.name);}).map(function(p){
       return products.map(function(x){return x.id===p.id?x:null;}).filter(Boolean)[0];
     }).filter(Boolean).map(p=>{
-      var isLow=p.qty<=p.lowAt;
+      var isLow=isLowStock(p);
       var isR=S._restockId===p.id, isA=S._adjId===p.id;
       let panel="";
       if(isR) panel=`<div style="margin-top:10px;padding-top:10px;border-top:1px solid #1e3a5f;"><div style="display:flex;gap:6px;margin-bottom:6px;"><input type="number" class="inp" id="rst-${p.id}" style="flex:1;padding:7px 10px;font-size:13px;" placeholder="Add ${esc(p.unit)}"><button class="btn bs" style="padding:7px 14px;font-size:13px;" data-a="do-restock" data-v="${p.id}">Add</button><button class="btn bg" style="padding:7px 10px;font-size:13px;" data-a="close-panel">Cancel</button></div><input type="text" class="inp" id="rst-reason-${p.id}" style="font-size:12px;padding:6px 10px;" placeholder="Reason (e.g. Weekly delivery)"></div>`;
@@ -8601,7 +8622,7 @@ function renderInv(){
     sortedCats.forEach(function(cat){
       var isOpen = S._invOpenCats[cat]===true;
       var catProds = catMap[cat]||[];
-      var lowCount = catProds.filter(function(p){return p.qty<=p.lowAt;}).length;
+      var lowCount = catProds.filter(function(p){return isLowStock(p);}).length;
       catHtml += "<div style='margin-bottom:6px;'>"
         +"<button class='btn' style='width:100%;text-align:left;padding:10px 14px;background:#0f2040;border:1px solid #1e3a5f;border-radius:8px;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;' data-a='inv-toggle-cat' data-v='"+esc(cat)+"'>"
         +"<span style='font-weight:600;font-size:13px;color:#f59e0b;'>"+esc(cat)+"</span>"
@@ -8609,7 +8630,7 @@ function renderInv(){
         +"</button>";
       if(isOpen){
         catProds.forEach(function(p){
-          var isLow=p.qty<=p.lowAt;
+          var isLow=isLowStock(p);
           var isR=S._restockId===p.id, isA=S._adjId===p.id;
           var panel="";
           if(isR) panel=`<div style="margin-top:10px;padding-top:10px;border-top:1px solid #1e3a5f;"><div style="display:flex;gap:6px;margin-bottom:6px;"><input type="number" class="inp" id="rst-${p.id}" style="flex:1;padding:7px 10px;font-size:13px;" placeholder="Add ${esc(p.unit)}"><button class="btn bs" style="padding:7px 14px;font-size:13px;" data-a="do-restock" data-v="${p.id}">Add</button><button class="btn bg" style="padding:7px 10px;font-size:13px;" data-a="close-panel">Cancel</button></div><input type="text" class="inp" id="rst-reason-${p.id}" style="font-size:12px;padding:6px 10px;" placeholder="Reason (e.g. Weekly delivery)"></div>`;
@@ -8800,8 +8821,8 @@ function renderCheckout(){
         ? prods.map(function(p){
           var starred = S.starredProducts[p.id];
           var inCart = S.cart[p.id]||0;
-          var stockColor = p.qty<=0?"#ef4444":p.qty<=p.lowAt?"#f97316":"#22c55e";
-          var stockLabel = p.qty<=0?" (OUT)":p.qty<=p.lowAt?" (LOW)":"";
+          var stockColor = p.qty<=0?"#ef4444":isLowStock(p)?"#f97316":"#22c55e";
+          var stockLabel = p.qty<=0?" (OUT)":isLowStock(p)?" (LOW)":"";
           return "<div style='background:#0f1f38;border:1px solid "+(inCart>0?"#f59e0b":"#1e3a5f")+";border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;'>"
             +"<button type='button' tabindex='-1' data-a='toggle-star-product' data-v='"+p.id+"' style='background:none;border:none;font-size:22px;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;line-height:1;-webkit-tap-highlight-color:transparent;'>"+(starred?"⭐":"☆")+"</button>"
             +"<div style='flex:1;min-width:0;'>"
@@ -8825,8 +8846,8 @@ function renderCheckout(){
               catProds2.forEach(function(p){
                 var starred2=S.starredProducts[p.id];
                 var inCart2=S.cart[p.id]||0;
-                var stockColor2=p.qty<=0?"#ef4444":p.qty<=p.lowAt?"#f97316":"#22c55e";
-                var stockLabel2=p.qty<=0?" (OUT)":p.qty<=p.lowAt?" (LOW)":"";
+                var stockColor2=p.qty<=0?"#ef4444":isLowStock(p)?"#f97316":"#22c55e";
+                var stockLabel2=p.qty<=0?" (OUT)":isLowStock(p)?" (LOW)":"";
                 catHtml2 += "<div style='background:#0f1f38;border:1px solid "+(inCart2>0?"#f59e0b":"#1e3a5f")+";border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;'>"
                   +"<button type='button' tabindex='-1' data-a='toggle-star-product' data-v='"+p.id+"' style='background:none;border:none;font-size:22px;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;'>"+(starred2?"⭐":"☆")+"</button>"
                   +"<div style='flex:1;min-width:0;'>"
@@ -9042,7 +9063,7 @@ async function submitCheckout(){
       S.checkouts.unshift(rec);
       checkoutWrites.push(gs("updateQtyServer",{id:prod.id,qty:newQty,branch:S.branch||"willamette"}));
       checkoutWrites.push(gs("logCheckoutServer",rec));
-      if(prod.qty<=prod.lowAt) low.push(prod);
+      if(isLowStock(prod)) low.push(prod);
     }
     try { await Promise.all(checkoutWrites); } catch(e){ console.warn("Checkout writes:", e); }
     if(low.length) sendLowEmail(low);
@@ -9315,7 +9336,7 @@ async function confirmApprove(baseId){
       var prod = S.products.find(function(p){ return p.name===item.product||p.name===item.name; });
 
       if(decision==="approve"){
-        if(prod){ var nq=Math.max(0,prod.qty-qty); prod.qty=nq; if(prod.qty<=prod.lowAt) low.push(prod);
+        if(prod){ var nq=Math.max(0,prod.qty-qty); prod.qty=nq; if(isLowStock(prod)) low.push(prod);
           writes.push(gs("updateQtyServer",{id:prod.id,qty:prod.qty,productId:prod.id})); }
         approvedItems.push((item.product||item.name)+" x "+qty+" "+(item.unit||""));
         return Object.assign({},item,{status:"Approved",approvedQty:qty,approvedBy:S.managerName});
@@ -9380,7 +9401,7 @@ async function confirmApprove(baseId){
       var prod2 = S.products.find(function(p){ return p.id===order.productId; });
 
       if(decision2==="approve"){
-        if(prod2){ var nq2=Math.max(0,prod2.qty-qty2); prod2.qty=nq2; if(prod2.qty<=prod2.lowAt) low.push(prod2);
+        if(prod2){ var nq2=Math.max(0,prod2.qty-qty2); prod2.qty=nq2; if(isLowStock(prod2)) low.push(prod2);
           writes.push(gs("updateQtyServer",{id:prod2.id,qty:prod2.qty})); }
         order.status="Approved"; order.approvedQty=qty2; order.approvedBy=S.managerName;
         approvedItems.push(order.product+" x "+qty2+" "+esc(order.unit));
@@ -9773,7 +9794,7 @@ function showProductLookup(productId, opts){
   if(!prod){ showToast("Product not found"); return; }
 
   var isManager = S.role==="manager";
-  var stockColor = prod.qty<=0?"#ef4444":prod.qty<=prod.lowAt?"#f59e0b":"#22c55e";
+  var stockColor = prod.qty<=0?"#ef4444":isLowStock(prod)?"#f59e0b":"#22c55e";
   var cartQty = (S.cart&&S.cart[prod.id])||0;
   var lastReason = "Weekly Inventory Count"; try { var lr = localStorage.getItem("hub:lastAdjReason"); if(lr && ADJ_REASONS.some(function(r){ return r[0]===lr; })) lastReason = lr; } catch(x){}
 
@@ -10009,8 +10030,8 @@ function filterProductList(){
   listDiv.innerHTML = prods.map(function(p){
     var starred = S.starredProducts[p.id];
     var inCart = S.cart&&S.cart[p.id]||0;
-    var stockColor = p.qty<=0?"#ef4444":p.qty<=p.lowAt?"#f97316":"#22c55e";
-    var stockLabel = p.qty<=0?" (OUT)":p.qty<=p.lowAt?" (LOW)":"";
+    var stockColor = p.qty<=0?"#ef4444":isLowStock(p)?"#f97316":"#22c55e";
+    var stockLabel = p.qty<=0?" (OUT)":isLowStock(p)?" (LOW)":"";
     return "<div style='background:#0f1f38;border:1px solid "+(inCart>0?"#f59e0b":"#1e3a5f")+";border-radius:12px;padding:12px 14px;margin-bottom:8px;display:flex;align-items:center;gap:10px;'>"
       +"<button type='button' tabindex='-1' data-a='toggle-star-product' data-v='"+p.id+"' style='background:none;border:none;font-size:22px;cursor:pointer;padding:0;flex-shrink:0;touch-action:manipulation;line-height:1;-webkit-tap-highlight-color:transparent;'>"+(starred?"⭐":"☆")+"</button>"
       +"<div style='flex:1;min-width:0;'>"
@@ -10061,7 +10082,7 @@ function exportReportCSV(type){
   var filename = type+".csv";
   if(type==="low-stock"){
     rows.push(["Product","Category","Current Qty","Unit","Minimum","Value"]);
-    applyProductFilters(S.products||[]).filter(function(p){return p.qty<=p.lowAt;}).forEach(function(p){
+    applyProductFilters(S.products||[]).filter(function(p){return isLowStock(p);}).forEach(function(p){
       var up=p.trackAs==="individual"?(p.price||0)/(p.unitsPerCase||1):(p.price||0);
       rows.push([p.name,p.category||"",p.qty,p.unit,p.lowAt,((p.qty||0)*up).toFixed(2)]);
     });
@@ -10132,7 +10153,7 @@ async function runReport(type){
     +"</div>";
 
   if(type==="low-stock"){
-    var low = applyProductFilters(S.products||[]).filter(function(p){ return p.qty<=p.lowAt; })
+    var low = applyProductFilters(S.products||[]).filter(function(p){ return isLowStock(p); })
       .sort(function(a,b){ return (a.qty/Math.max(a.lowAt,1))-(b.qty/Math.max(b.lowAt,1)); });
     var catOpts2 = ["all","General Pest","25B Exempt/Repellents","IGR","Baits","Rodent","Equipment/PPE","Adjuvants","Pheromone Traps","Parts"];
     var lowFilterBar = "<div class='card' style='padding:10px;margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;'>"
@@ -10175,7 +10196,7 @@ async function runReport(type){
     if(low.length>0) setTimeout(function(){
       var labels = low.slice(0,15).map(function(p){ return p.name.length>20?p.name.substring(0,20)+"…":p.name; });
       makeChart("low-stock-chart","bar",labels,[
-        {label:"Current",data:low.slice(0,15).map(function(p){return p.qty;}),backgroundColor:low.slice(0,15).map(function(p){return p.qty<=0?"#ef4444":p.qty<=p.lowAt?"#f59e0b":"#22c55e;"}),borderRadius:4},
+        {label:"Current",data:low.slice(0,15).map(function(p){return p.qty;}),backgroundColor:low.slice(0,15).map(function(p){return p.qty<=0?"#ef4444":isLowStock(p)?"#f59e0b":"#22c55e;"}),borderRadius:4},
         {label:"Minimum",data:low.slice(0,15).map(function(p){return p.lowAt;}),backgroundColor:"#1e3a5f",borderRadius:4}
       ],{indexAxis:"y",scales:{x:{ticks:{color:"#94a3b8"},grid:{color:"#1e3a5f"}},y:{ticks:{color:"#94a3b8",font:{size:9}},grid:{color:"#1e3a5f"}}}});
     },100);
@@ -10588,7 +10609,7 @@ async function runReport(type){
     if(!recipients2){ alert("Please set recipients in the Weekly Exception Report section first."); return; }
     showToast("Sending exception report...");
     var prods3 = S.products||[];
-    var lowList = prods3.filter(function(p){ return p.qty<=p.lowAt&&p.lowAt>0; });
+    var lowList = prods3.filter(function(p){ return isLowStock(p)&&p.lowAt>0; });
     var outList = prods3.filter(function(p){ return p.qty<=0; });
     var tiData3 = S.truckInventories||{};
     var techNames3 = (S.techAccounts||[]).map(function(t){ return t.name; });
@@ -11259,6 +11280,7 @@ function renderSettings(){
     body = "<h2 style='font-size:18px;font-weight:700;margin-bottom:4px;'>Products</h2>"
       +"<div style='font-size:12px;color:#64748b;margin-bottom:10px;'>"+(S.products||[]).length+" products in "+Object.keys(nCats).length+" categories</div>"
       +"<input id='ps-search' class='inp' placeholder='🔍 Search products...' value='"+esc(S._prodSearch||"")+"' style='margin-bottom:8px;'>"
+      +((S.role==="manager"||S.role==="superadmin")?"<button class='btn bg' data-a='ps-low-zero' style='width:100%;padding:10px;font-size:13px;margin-bottom:8px;'>Set Low Threshold to Zero</button>":"")
       +"<div style='display:flex;gap:8px;margin-bottom:10px;'>"
       +"<button class='btn bg' data-a='ps-expand-all' style='flex:1;padding:8px;font-size:12px;'>Expand all</button>"
       +"<button class='btn bg' data-a='ps-collapse-all' style='flex:1;padding:8px;font-size:12px;'>Collapse all</button></div>"
@@ -11419,8 +11441,9 @@ function renderSettings(){
       var prod = S.products.find(function(p){return p.id===pid;});
       if(prod){ 
         prod[field]=val; 
+        if(field==="lowAt") prod.lowOff = !!prod.lowOv && val===0;
         save(); 
-        gs("updateProductField",{id:pid,field:field,value:val}).catch(function(){});
+        gs("updateProductField",{id:pid,field:field,value:val,lowOv:!!prod.lowOv,branch:(S.branch||"willamette")}).catch(function(){});
         // Re-render to show/hide unitsPerCase field
         if(field==="trackAs") { S.settingsTab="products"; renderSettings(); }
       }
@@ -11820,7 +11843,7 @@ function renderInvCats(){
   var html = "";
   if(invSearch){
     html = unstarred.sort(function(a,b){return a.name.localeCompare(b.name);}).map(function(p){
-      var isLow=p.qty<=p.lowAt;
+      var isLow=isLowStock(p);
       return `<div class="card" style="margin-bottom:8px;${isLow?"border-color:#c2410c30":""}">
         <div style="display:flex;align-items:center;gap:10px;">
           <div style="flex:1;"><div style="font-weight:600;font-size:14px;">${esc(p.name)}${isLow?'<span class="tag-low" style="margin-left:6px;">LOW</span>':""}</div><div style="color:#475569;font-size:12px;">Low at: ${p.lowAt} ${esc(p.unit)}</div></div>
@@ -11835,7 +11858,7 @@ function renderInvCats(){
     sortedCats.forEach(function(cat){
       var isOpen = S._invOpenCats[cat]===true;
       var catProds = catMap[cat]||[];
-      var lowCount = catProds.filter(function(p){return p.qty<=p.lowAt;}).length;
+      var lowCount = catProds.filter(function(p){return isLowStock(p);}).length;
       html += "<div style='margin-bottom:6px;'>"
         +"<button class='btn' style='width:100%;text-align:left;padding:10px 14px;background:#0f2040;border:1px solid #1e3a5f;border-radius:8px;margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;' data-a='inv-toggle-cat' data-v='"+esc(cat)+"'>"
         +"<span style='font-weight:600;font-size:13px;color:#f59e0b;'>"+esc(cat)+"</span>"
@@ -11843,7 +11866,7 @@ function renderInvCats(){
         +"</button>";
       if(isOpen){
         catProds.forEach(function(p){
-          var isLow=p.qty<=p.lowAt;
+          var isLow=isLowStock(p);
           html += `<div class="card" style="margin-bottom:8px;${isLow?"border-color:#c2410c30":""}">
             <div style="display:flex;align-items:center;gap:10px;">
               <div style="flex:1;"><div style="font-weight:600;font-size:14px;">${esc(p.name)}${isLow?'<span class="tag-low" style="margin-left:6px;">LOW</span>':""}</div><div style="color:#475569;font-size:12px;">Low at: ${p.lowAt} ${esc(p.unit)}</div></div>
@@ -11867,7 +11890,7 @@ function exportReportCSV(type){
   var filename = type+".csv";
   if(type==="low-stock"){
     rows.push(["Product","Category","Current Qty","Unit","Minimum","Value"]);
-    applyProductFilters(S.products||[]).filter(function(p){return p.qty<=p.lowAt;}).forEach(function(p){
+    applyProductFilters(S.products||[]).filter(function(p){return isLowStock(p);}).forEach(function(p){
       var up=p.trackAs==="individual"?(p.price||0)/(p.unitsPerCase||1):(p.price||0);
       rows.push([p.name,p.category||"",p.qty,p.unit,p.lowAt,((p.qty||0)*up).toFixed(2)]);
     });
@@ -12029,7 +12052,7 @@ function applyProductFilters(prods){
   if(rf.categoryFilter&&rf.categoryFilter!=="all") result=result.filter(function(p){return (p.category||"General Pest")===rf.categoryFilter;});
   if(rf.stockLevel&&rf.stockLevel!=="all"){
     if(rf.stockLevel==="out") result=result.filter(function(p){return p.qty<=0;});
-    else if(rf.stockLevel==="low") result=result.filter(function(p){return p.qty>0&&p.qty<=p.lowAt;});
+    else if(rf.stockLevel==="low") result=result.filter(function(p){return p.qty>0&&isLowStock(p);});
     else if(rf.stockLevel==="in_stock") result=result.filter(function(p){return p.qty>p.lowAt;});
   }
   if(rf.lastActivity&&rf.lastActivity!=="all"){
@@ -12065,7 +12088,7 @@ function renderReports(){
     var unitPrice = p.trackAs==="individual" ? (p.price||0)/(p.unitsPerCase||1) : (p.price||0);
     return sum+(p.qty||0)*unitPrice; 
   }, 0);
-  var lowItems = prods.filter(function(p){ return p.qty<=p.lowAt && p.lowAt>0; });
+  var lowItems = prods.filter(function(p){ return isLowStock(p) && p.lowAt>0; });
   var outItems = prods.filter(function(p){ return p.qty<=0; });
   var deadStock = prods.filter(function(p){ return p.qty>0 && p.price>0; }); // simplified
 
@@ -12255,7 +12278,7 @@ function renderRestockSend(pg){
     return;
   }
 
-  const lowStock = S.products.filter(function(p){ return p.qty<=p.lowAt; });
+  const lowStock = S.products.filter(function(p){ return isLowStock(p); });
   const otherProds = S.products.filter(function(p){ return p.qty>p.lowAt; });
   const otherOpts = rsGroupedOptions(otherProds);
 
@@ -12395,7 +12418,7 @@ function restockScanned(pid, name, code){
   if(!S._restockQtys) S._restockQtys = {};
   if(!S._restockSelected) S._restockSelected = {};
   var now = 1;
-  if(p.qty<=p.lowAt){
+  if(isLowStock(p)){
     now = (parseInt(S._restockQtys[pid])||0) + 1;
     S._restockQtys[pid] = String(now);
     S._restockSelected[pid] = true;
@@ -12413,7 +12436,7 @@ function restockScanned(pid, name, code){
 function snapshotRestockQtys(){
   // Save current qty inputs for low stock items into state
   if(!S._restockQtys) S._restockQtys={};
-  var lowStock = S.products.filter(function(p){ return p.qty<=p.lowAt; });
+  var lowStock = S.products.filter(function(p){ return isLowStock(p); });
   lowStock.forEach(function(p){
     var qtyInp = document.getElementById("rs-qty-"+p.id);
     var cb = document.getElementById("rs-"+p.id);
@@ -12424,7 +12447,7 @@ function snapshotRestockQtys(){
 }
 
 async function restockSendEmail(){
-  const lowStock = S.products.filter(function(p){ return p.qty<=p.lowAt; });
+  const lowStock = S.products.filter(function(p){ return isLowStock(p); });
   const notes = (document.getElementById("rs-notes")||{}).value||"";
   S._restockNotes = notes;
   const selectedItems = [];
