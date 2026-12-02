@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.18";
+const APP_VERSION = "6.16.19";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -6744,7 +6744,7 @@ async function handleAction(a,v,el,e){
     else S.starredProducts[v]=true;
     starSave();
     // Use filterProductList if on checkout page to keep keyboard open
-    if(S.tab==="checkout" && S._checkView!=="cart") filterProductList();
+    if(S.tab==="checkout" && S._checkView!=="cart" && (String(S.checkSearch||"").trim() || S.checkStarredOnly)) filterProductList();
     else renderCheckout();
     return;
   }
