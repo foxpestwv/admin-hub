@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.9";
+const APP_VERSION = "6.16.10";
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
 
@@ -7061,6 +7061,7 @@ async function handleAction(a,v,el,e){
   if(a==="ps-collapse-all"){ prodSetSetOpen(null, false); return; }
   if(a==="restock-view") { S._restockView=v; renderRestock(); return; }
   if(a==="restock-add-prod") { restockAddProd(); return; }
+  if(a==="restock-scan") { restockScan(); return; }
   if(a==="restock-remove-extra") { snapshotRestockQtys(); if(S._restockExtras) S._restockExtras.splice(parseInt(v),1); renderRestock(); return; }
   if(a==="restock-send-email") { restockSendEmail(); return; }
   if(a==="restock-reset") { S._restockSent=false; S._restockExtras=[]; S._restockNotes=""; S._restockQtys={}; S._restockSelected={}; renderRestock(); return; }
@@ -12236,6 +12237,7 @@ function renderRestockSend(pg){
   pg.innerHTML = "<div style='display:flex;gap:10px;align-items:center;margin-bottom:16px;'>"
     +"<button class='btn bg' data-a='restock-view' data-v='menu'>Back</button>"
     +"<h2 style='font-size:18px;font-weight:700;'>Send Restock Request</h2></div>"
+    +"<button class='btn bg' style='width:100%;padding:12px;font-size:14px;margin-bottom:16px;' data-a='restock-scan'>&#x1F4F7; Scan Barcodes to Add Products</button>"
     +(lowStock.length>0
       ? "<div class='card' style='margin-bottom:16px;'>"
         +"<div style='font-size:12px;font-weight:600;color:#fb923c;text-transform:uppercase;letter-spacing:.05em;margin-bottom:10px;'>Low Stock Items</div>"
@@ -12340,6 +12342,37 @@ function restockAddProd(){
   if(!S._restockExtras) S._restockExtras=[];
   S._restockExtras.push({id:prod.id,name:prod.name,unit:prod.unit,qty:qty,onHand:prod.qty});
   renderRestock();
+}
+
+// Scan products to build a restock request: each scan adds 1 to that product's order quantity.
+function restockScan(){
+  snapshotRestockQtys();
+  var r = startScanner("pull", null, restockScanned);
+  Promise.resolve(r).then(function(){
+    var t = document.getElementById("scanner-title"); if(t) t.textContent = "Scan to Restock";
+    var h = document.getElementById("scanner-hint"); if(h) h.textContent = "Each scan adds 1 to the restock request. Close this when you are done.";
+  }).catch(function(){});
+}
+function restockScanned(pid, name, code){
+  var p = (S.products||[]).find(function(x){ return x.id===pid; });
+  if(!p) return;
+  snapshotRestockQtys();
+  if(!S._restockQtys) S._restockQtys = {};
+  if(!S._restockSelected) S._restockSelected = {};
+  var now = 1;
+  if(p.qty<=p.lowAt){
+    now = (parseInt(S._restockQtys[pid])||0) + 1;
+    S._restockQtys[pid] = String(now);
+    S._restockSelected[pid] = true;
+  } else {
+    if(!S._restockExtras) S._restockExtras = [];
+    var ex = S._restockExtras.find(function(e){ return e.id===pid; });
+    if(ex){ ex.qty = (parseInt(ex.qty)||0) + 1; now = ex.qty; }
+    else { S._restockExtras.push({id:p.id, name:p.name, unit:p.unit, qty:1, onHand:p.qty}); }
+  }
+  var el = document.getElementById("scanner-result");
+  if(el){ el.textContent = "\u2713 "+p.name+" - ordering "+now; el.style.color = "#22c55e"; }
+  if(S._restockView==="send" || document.getElementById("rs-add-select")) renderRestock();
 }
 
 function snapshotRestockQtys(){
