@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.16";
+const APP_VERSION = "6.16.17";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -2345,12 +2345,14 @@ function installDevBridgeFlag(){
       if(typeof EMAIL_BRIDGE!=="undefined" && String(url).indexOf(EMAIL_BRIDGE)===0 && opts && typeof opts.body==="string"){
         var b = JSON.parse(opts.body);
         if(isDevCopy()){ b.dev = true; if(b.data && typeof b.data==="object") b.data.dev = true; }
-        if(b.data && typeof b.data==="object" && !Array.isArray(b.data)){
-          var br = b.data.branch || b.data.branchId;
-          if(!br && S && S.branch && S.branch!=="all"){ br = S.branch; b.data.branch = br; }
+        // some calls (order sheet, QA, Ride Along) send their fields at the top level, with no "data" wrapper: the bridge reads those too
+        var tgt = (b.data && typeof b.data==="object" && !Array.isArray(b.data)) ? b.data : (b.data===undefined && b.action ? b : null);
+        if(tgt){
+          var br = tgt.branch || tgt.branchId;
+          if(!br && S && S.branch && S.branch!=="all"){ br = S.branch; tgt.branch = br; }
           if(br && S && br===S.branch){
-            if(S.branchSetup && !b.data.setup) b.data.setup = S.branchSetup;
-            if(S.branchName && !b.data.branchName) b.data.branchName = S.branchName;
+            if(S.branchSetup && !tgt.setup) tgt.setup = S.branchSetup;
+            if(S.branchName && !tgt.branchName) tgt.branchName = S.branchName;
           }
         }
         opts = Object.assign({}, opts, {body: JSON.stringify(b)});
@@ -12560,6 +12562,7 @@ async function restockSendEmail(){
       }
     } else {
       console.warn("Order sheet write failed:", orderResult?orderResult.error:"no response");
+      alert("Restock request sent, but the order sheet was NOT updated:\n\n"+(orderResult&&orderResult.error?orderResult.error:"the bridge did not respond")+"\n\nThe order is saved in the app. Fix the problem above, or type the quantities into the sheet by hand.");
     }
   } catch(e){ console.warn("Write to order sheet:", e); }
 
