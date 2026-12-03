@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.21";
+const APP_VERSION = "6.16.22";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -2471,6 +2471,256 @@ function bsHtml(){
   h += "<button class='btn bp' style='width:100%;padding:13px;margin-top:14px;' data-a='bs-finish'"+(miss.length?" disabled":"")+">"+(done?"Save changes":"Finish setup")+"</button>";
   return h;
 }
+// ── Inventory Setup Wizard (new branches): choose what the branch carries, count it, progress saves as you go ──
+function iwIsNewBranch(){ return !!S.branch && S.branch!=="all" && !BRANCHES[S.branch]; }
+function iwBanner(){
+  var pg = document.getElementById("pg-dashboard"), b = S.branchSetup;
+  if(!pg || !b || b.invDone || !iwIsNewBranch() || !canManageProducts() || pg.querySelector("#iw-banner")) return;
+  var w = b.invWiz || {}, pct = w.total ? Math.round(100*(w.done||0)/w.total) : 0;
+  var d = document.createElement("div"); d.id = "iw-banner"; d.className = "card";
+  d.style.cssText = "margin:12px 16px;padding:14px;border:1px solid #3b82f666;";
+  d.innerHTML = "<div style='font-weight:700;color:#60a5fa;font-size:14px;'>"+(w.total?"Finish your inventory setup ("+pct+"% counted)":"Set up your inventory")+"</div>"
+    +"<div style='font-size:12px;color:#94a3b8;margin:4px 0 10px;'>Choose the products your branch carries and count what is on hand. Your progress is saved, so you can stop and come back anytime.</div>"
+    +"<button class='btn bp' style='width:100%;padding:10px;' data-a='iw-open'>"+(w.total?"Continue":"Start")+"</button>";
+  pg.insertBefore(d, pg.firstChild);
+}
+async function iwOpen(){
+  if(!canManageProducts()){ needManager("run the inventory setup"); return; }
+  if(!iwIsNewBranch()){ showToast("The inventory wizard is for new branches"); return; }
+  var old = document.getElementById("iw-ov"); if(old) old.remove();
+  var ov = document.createElement("div"); ov.id = "iw-ov";
+  ov.style.cssText = "position:fixed;inset:0;z-index:9999;background:#0a1628;overflow-y:auto;color:#e2e8f0;padding:16px 16px 90px;";
+  ov.innerHTML = "<div style='text-align:center;padding:60px 0;color:#94a3b8;'>Loading products...</div>";
+  document.body.appendChild(ov);
+  ov.addEventListener("click", iwClick);
+  ov.addEventListener("input", iwInput);
+  ov.addEventListener("change", iwChange);
+  var br = S.branch;
+  try {
+    var pr = await gs("getProductsServer", {branch:br, includeHidden:true});
+    var hd = await gs("getHiddenProductsServer", {branch:br});
+    var hidden = (hd && hd.hidden) || {};
+    var saved = (S.branchSetup||{}).invWiz || {};
+    var prods = (pr.products||[]).slice().sort(function(a,b){ return String(a.category).localeCompare(String(b.category)) || String(a.name).localeCompare(String(b.name)); });
+    var carry = {};
+    prods.forEach(function(p){ carry[p.id] = (saved.carry && saved.carry[p.id]!==undefined) ? !!saved.carry[p.id] : !hidden[p.id]; });
+    S.products = prods;                                          // every product, so scans find them all; the real list is reloaded when the wizard closes
+    S._iw = {open:true, prods:prods, carry:carry, counts:Object.assign({}, saved.counts||{}), step:saved.step||0, cat:saved.cat||"", q:"", only:false, br:br};
+    iwRender();
+  } catch(e){ ov.remove(); alert("Could not load the products: "+(e.message||e)); }
+}
+function iwCats(){ var seen = {}, out = []; S._iw.prods.forEach(function(p){ var c = p.category||"General Pest"; if(!seen[c]){ seen[c] = 1; out.push(c); } }); return out; }
+function iwStats(){
+  var iw = S._iw, total = 0, done = 0;
+  iw.prods.forEach(function(p){ if(iw.carry[p.id]){ total++; if(iw.counts[p.id]!==undefined) done++; } });
+  return {total:total, done:done};
+}
+function iwQueueSave(){ clearTimeout(window._iwT); window._iwT = setTimeout(function(){ iwSaveNow(); }, 700); }
+async function iwSaveNow(){
+  var iw = S._iw; if(!iw) return; clearTimeout(window._iwT);
+  var st = iwStats();
+  try { await bsSave({invWiz:{step:iw.step, cat:iw.cat, carry:iw.carry, counts:iw.counts, done:st.done, total:st.total}}); } catch(e){ showToast("Progress could not be saved: "+(e.message||e)); }
+}
+function iwHead(title, sub){
+  var steps = ["Welcome","Carry","Count","Finish"], iw = S._iw;
+  return "<div style='display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;'>"
+    +"<div style='font-size:12px;color:#64748b;'>Inventory setup &bull; "+esc(S.branchName||"")+"</div>"
+    +"<button class='btn bg' style='padding:6px 12px;font-size:12px;' data-iw='exit'>Save &amp; exit</button></div>"
+    +"<div style='display:flex;gap:6px;margin-bottom:14px;'>"+steps.map(function(s,i){ return "<div style='flex:1;height:5px;border-radius:3px;background:"+(i<=iw.step?"#3b82f6":"#1e3a5f")+";'></div>"; }).join("")+"</div>"
+    +"<h2 style='font-size:20px;font-weight:700;margin-bottom:4px;'>"+title+"</h2>"
+    +(sub?"<p style='color:#94a3b8;font-size:13px;margin-bottom:14px;'>"+sub+"</p>":"");
+}
+function iwNav(back, nextLabel, nextAct){
+  return "<div style='position:fixed;left:0;right:0;bottom:0;background:#0a1628;border-top:1px solid #1e3a5f;padding:10px 16px;display:flex;gap:10px;z-index:2;'>"
+    +(back?"<button class='btn bg' style='flex:1;padding:12px;' data-iw='back'>Back</button>":"")
+    +"<button class='btn bp' style='flex:2;padding:12px;' data-iw='"+nextAct+"'>"+nextLabel+"</button></div>";
+}
+function iwRender(){
+  var ov = document.getElementById("iw-ov"), iw = S._iw; if(!ov || !iw) return;
+  var scroll = ov.scrollTop, h = "", cats = iwCats(), st = iwStats();
+  if(iw.step===0){
+    h = iwHead("Let's set up your inventory", "Every branch uses the same product list. You only need to tell us what your branch carries and how much you have. It takes three short steps.")
+      +"<div class='card' style='padding:14px;margin-bottom:10px;'><b>1. Carry</b><div style='font-size:13px;color:#94a3b8;'>Turn off the products your branch does not use. They are hidden from your branch only.</div></div>"
+      +"<div class='card' style='padding:14px;margin-bottom:10px;'><b>2. Count</b><div style='font-size:13px;color:#94a3b8;'>Go through one category at a time and type what is on hand, or scan barcodes with your phone. A barcode that is not in the system can be attached to a product as you go.</div></div>"
+      +"<div class='card' style='padding:14px;margin-bottom:10px;'><b>3. Finish</b><div style='font-size:13px;color:#94a3b8;'>Review, then save. Nothing goes live until you finish, and your progress is saved automatically so you can leave and come back.</div></div>"
+      +"<p style='font-size:12px;color:#64748b;'>Low-stock alerts start off (Low At = 0) so your branch is not flooded with warnings. You can set levels later in Settings &rarr; Products.</p>"
+      +iwNav(false, (st.total && (st.done>0 || iw.step>0))?"Continue":"Start", "next");
+  } else if(iw.step===1){
+    h = iwHead("What does your branch carry?", "Uncheck anything you do not use. Use the buttons to switch a whole category at once.");
+    cats.forEach(function(c){
+      var items = iw.prods.filter(function(p){ return (p.category||"General Pest")===c; });
+      var on = items.filter(function(p){ return iw.carry[p.id]; }).length;
+      h += "<details class='card' style='margin-bottom:8px;padding:10px 12px;'"+(cats.length<=3?" open":"")+"><summary style='cursor:pointer;font-weight:700;'>"+esc(c)+" <span style='color:#64748b;font-weight:400;font-size:12px;' data-iwcount='"+esc(c)+"'>("+on+" of "+items.length+")</span></summary>"
+        +"<div style='display:flex;gap:8px;margin:8px 0;'><button class='btn bg' style='padding:5px 10px;font-size:12px;' data-iw='cat-all' data-c='"+esc(c)+"'>Select all</button><button class='btn bg' style='padding:5px 10px;font-size:12px;' data-iw='cat-none' data-c='"+esc(c)+"'>None</button></div>"
+        +items.map(function(p){ return "<label style='display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid #1e3a5f;font-size:14px;'><input type='checkbox' data-iwcarry='"+p.id+"' data-c='"+esc(c)+"' "+(iw.carry[p.id]?"checked":"")+" style='width:20px;height:20px;'> <span style='flex:1;'>"+esc(p.name)+"</span><span style='color:#64748b;font-size:12px;'>"+esc(p.unit||"")+"</span></label>"; }).join("")
+        +"</details>";
+    });
+    h += iwNav(true, "Next: Count ("+st.total+" products)", "next");
+  } else if(iw.step===2){
+    var cc = cats.filter(function(c){ return iw.prods.some(function(p){ return iw.carry[p.id] && (p.category||"General Pest")===c; }); });
+    if(!cc.length){ h = iwHead("Nothing to count", "You turned off every product. Go back and keep at least one.") + iwNav(true, "Back", "back"); }
+    else {
+      if(cc.indexOf(iw.cat)<0) iw.cat = cc[0];
+      var ci = cc.indexOf(iw.cat), q = String(iw.q||"").toLowerCase();
+      var items2 = iw.prods.filter(function(p){ return iw.carry[p.id] && (p.category||"General Pest")===iw.cat && (!q || p.name.toLowerCase().indexOf(q)>=0) && (!iw.only || iw.counts[p.id]===undefined); });
+      h = iwHead("Count what you have", "Type the quantity on hand for each product. Leave a box empty if you have none (it stays at 0).")
+        +"<div id='iw-prog' style='font-size:13px;color:#60a5fa;margin-bottom:8px;'>Counted "+st.done+" of "+st.total+"</div>"
+        +"<button class='btn bp' style='width:100%;padding:12px;margin-bottom:10px;' data-iw='scan'>&#x1F4F7; Scan barcodes to count</button>"
+        +"<select class='inp' data-iwcat style='margin-bottom:8px;'>"+cc.map(function(c){ var n = iw.prods.filter(function(p){ return iw.carry[p.id] && (p.category||"General Pest")===c && iw.counts[p.id]===undefined; }).length; return "<option value='"+esc(c)+"'"+(c===iw.cat?" selected":"")+">"+esc(c)+" ("+n+" left)</option>"; }).join("")+"</select>"
+        +"<div style='display:flex;gap:8px;align-items:center;margin-bottom:10px;'><input class='inp' data-iwq placeholder='Search...' value='"+esc(iw.q||"")+"' style='flex:1;'><label style='font-size:12px;color:#94a3b8;white-space:nowrap;'><input type='checkbox' data-iwonly "+(iw.only?"checked":"")+"> Uncounted only</label></div>"
+        +(items2.length?items2.map(function(p){
+          return "<div style='display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid #1e3a5f;'><div style='flex:1;'><div style='font-size:14px;'>"+esc(p.name)+"</div><div style='font-size:11px;color:#64748b;'>"+esc(p.unit||"")
+            +(p.upc?"":" &bull; <a href='#' data-iw='bc' data-id='"+p.id+"' style='color:#f59e0b;'>no barcode - add</a>")+"</div></div>"
+            +"<input type='number' inputmode='numeric' min='0' class='inp' data-iwc='"+p.id+"' value='"+(iw.counts[p.id]!==undefined?iw.counts[p.id]:"")+"' placeholder='0' style='width:80px;text-align:center;font-size:17px;padding:8px;'></div>";
+        }).join(""):"<div style='color:#64748b;padding:16px;text-align:center;'>Nothing to show here.</div>")
+        +"<div style='display:flex;gap:8px;margin-top:14px;'>"+(ci>0?"<button class='btn bg' style='flex:1;padding:10px;' data-iw='prev-cat'>&larr; "+esc(cc[ci-1])+"</button>":"")+(ci<cc.length-1?"<button class='btn bg' style='flex:1;padding:10px;' data-iw='next-cat'>"+esc(cc[ci+1])+" &rarr;</button>":"")+"</div>"
+        +iwNav(true, ci<cc.length-1?"Next category":"Review", ci<cc.length-1?"next-cat":"next");
+    }
+  } else {
+    var counted = iw.prods.filter(function(p){ return iw.carry[p.id] && iw.counts[p.id]!==undefined; });
+    var hiddenN = iw.prods.filter(function(p){ return !iw.carry[p.id]; }).length;
+    var sum = counted.reduce(function(a,p){ return a+(iw.counts[p.id]||0); }, 0);
+    h = iwHead("Ready to finish", "Here is what will be saved for "+esc(S.branchName||"your branch")+".")
+      +"<div class='card' style='padding:14px;margin-bottom:10px;'><div style='font-size:15px;'><b>"+st.total+"</b> products carried</div><div style='font-size:15px;'><b>"+counted.length+"</b> counted ("+sum+" units in all)</div><div style='font-size:15px;'><b>"+(st.total-counted.length)+"</b> not counted (stay at 0)</div><div style='font-size:15px;'><b>"+hiddenN+"</b> hidden from your branch</div></div>"
+      +(st.total-counted.length?"<button class='btn bg' style='width:100%;padding:10px;margin-bottom:10px;' data-iw='to-uncounted'>Go back and count the rest</button>":"")
+      +iwNav(true, "Finish and save", "finish");
+  }
+  ov.innerHTML = h; ov.scrollTop = scroll;
+}
+function iwClick(e){
+  var t = e.target.closest("[data-iw]"); if(!t) return;
+  var a = t.getAttribute("data-iw"), iw = S._iw; if(!iw) return;
+  if(t.tagName==="A") e.preventDefault();
+  var cats = iwCats();
+  if(a==="next"){ iw.step = Math.min(3, iw.step+1); iwSaveNow(); iwRender(); var o1 = document.getElementById("iw-ov"); if(o1) o1.scrollTop = 0; }
+  else if(a==="back"){ iw.step = Math.max(0, iw.step-1); iwSaveNow(); iwRender(); var o2 = document.getElementById("iw-ov"); if(o2) o2.scrollTop = 0; }
+  else if(a==="exit"){ iwClose(true); }
+  else if(a==="cat-all" || a==="cat-none"){ var c = t.getAttribute("data-c"); iw.prods.forEach(function(p){ if((p.category||"General Pest")===c) iw.carry[p.id] = (a==="cat-all"); }); iwQueueSave(); iwRender(); }
+  else if(a==="scan"){ iwScan(); }
+  else if(a==="bc"){ scanEntry("register", t.getAttribute("data-id"), null); }
+  else if(a==="next-cat" || a==="prev-cat"){
+    var cc = cats.filter(function(c){ return iw.prods.some(function(p){ return iw.carry[p.id] && (p.category||"General Pest")===c; }); });
+    var i = cc.indexOf(iw.cat), n = a==="next-cat" ? i+1 : i-1;
+    if(n>=cc.length){ iw.step = 3; } else if(n>=0){ iw.cat = cc[n]; }
+    iwQueueSave(); iwRender(); var o3 = document.getElementById("iw-ov"); if(o3) o3.scrollTop = 0;
+  }
+  else if(a==="to-uncounted"){ iw.step = 2; iw.only = true; iwRender(); }
+  else if(a==="finish"){ iwFinish(); }
+}
+function iwInput(e){
+  var iw = S._iw, t = e.target; if(!iw) return;
+  if(t.hasAttribute("data-iwc")){
+    var id = t.getAttribute("data-iwc"), v = t.value;
+    if(v===""){ delete iw.counts[id]; } else { iw.counts[id] = Math.max(0, parseInt(v,10)||0); }
+    iwQueueSave();
+    var st = iwStats(), pg = document.getElementById("iw-prog"); if(pg) pg.textContent = "Counted "+st.done+" of "+st.total;
+  } else if(t.hasAttribute("data-iwq")){
+    iw.q = t.value; var pos = t.selectionStart; iwRender(); var nq = document.querySelector("#iw-ov [data-iwq]"); if(nq){ nq.focus(); try{ nq.setSelectionRange(pos,pos); }catch(x){} }
+  }
+}
+function iwChange(e){
+  var iw = S._iw, t = e.target; if(!iw) return;
+  if(t.hasAttribute("data-iwcarry")){
+    iw.carry[t.getAttribute("data-iwcarry")] = t.checked; iwQueueSave();
+    var c = t.getAttribute("data-c"), items = iw.prods.filter(function(p){ return (p.category||"General Pest")===c; });
+    var on = items.filter(function(p){ return iw.carry[p.id]; }).length;
+    var sp = document.querySelector("#iw-ov [data-iwcount='"+c.replace(/'/g,"\\'")+"']"); if(sp) sp.textContent = "("+on+" of "+items.length+")";
+  } else if(t.hasAttribute("data-iwcat")){ iw.cat = t.value; iwRender(); }
+  else if(t.hasAttribute("data-iwonly")){ iw.only = t.checked; iwRender(); }
+}
+function iwAddCount(pid, n){
+  var iw = S._iw; if(!iw) return 0;
+  if(!iw.prods.some(function(p){ return p.id===pid; })){ var np = (S.products||[]).find(function(p){ return p.id===pid; }); if(np){ iw.prods.push(np); iw.carry[pid] = true; } }
+  iw.counts[pid] = (iw.counts[pid]||0) + n; iwQueueSave();
+  var inp = document.querySelector("#iw-ov [data-iwc='"+pid+"']");
+  if(inp){ inp.value = iw.counts[pid]; var st = iwStats(), pg = document.getElementById("iw-prog"); if(pg) pg.textContent = "Counted "+st.done+" of "+st.total; }
+  else if(iw.step===2){ iwRender(); }
+  return iw.counts[pid];
+}
+function iwQtyDialog(pid, resume){
+  var p = (S.products||[]).find(function(x){ return x.id===pid; }); if(!p) return;
+  var wasActive = resume && (typeof _scannerActive!=="undefined") && _scannerActive;
+  if(wasActive) _scannerActive = false;
+  var old = document.getElementById("iw-qty"); if(old) old.remove();
+  var cur = (S._iw && S._iw.counts[pid]) || 0;
+  var d = document.createElement("div"); d.id = "iw-qty";
+  d.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:999995;display:flex;align-items:center;justify-content:center;padding:16px;";
+  d.innerHTML = "<div style='background:#0a1628;border:2px solid #3b82f6;border-radius:14px;padding:18px;width:100%;max-width:340px;color:#e2e8f0;'>"
+    +"<div style='font-weight:700;font-size:16px;margin-bottom:4px;'>"+esc(p.name)+"</div>"
+    +"<div style='font-size:12px;color:#94a3b8;margin-bottom:12px;'>"+(cur?"Counted so far: "+cur+" "+esc(p.unit||""):"Not counted yet")+"</div>"
+    +"<label style='font-size:13px;'>How many do you have on hand?</label>"
+    +"<input id='iw-qty-in' type='number' inputmode='numeric' min='0' value='1' class='inp' style='margin:6px 0 12px;font-size:20px;text-align:center;'>"
+    +"<div style='display:flex;gap:8px;'><button id='iw-qty-no' class='btn bg' style='flex:1;padding:11px;'>Skip</button><button id='iw-qty-ok' class='btn bp' style='flex:2;padding:11px;'>Add to count</button></div></div>";
+  document.body.appendChild(d);
+  var inp = document.getElementById("iw-qty-in"); setTimeout(function(){ try{ inp.focus(); inp.select(); }catch(x){} }, 50);
+  function close(add){ var n = Math.max(0, parseInt(inp.value,10)||0); d.remove(); if(add && n>0){ var t = iwAddCount(pid, n); showToast(p.name+": "+t+" counted"); } if(wasActive) _scannerActive = true; }
+  document.getElementById("iw-qty-ok").onclick = function(){ close(true); };
+  document.getElementById("iw-qty-no").onclick = function(){ close(false); };
+  inp.addEventListener("keydown", function(ev){ if(ev.key==="Enter") close(true); });
+}
+function iwScan(){
+  if(scanIsDesktop() && !S._scanLocalCamera){ rsOpen("wizard"); return; }
+  window._scannerNotFound = iwLocalUnknown;
+  startScanner("pull", null, function(pid){ iwQtyDialog(pid, true); });
+}
+function iwLocalUnknown(code){                                  // the phone's own camera found a barcode that no product has: attach it to a product
+  if(!S._iw || !S._iw.open) return;
+  var wasActive = (typeof _scannerActive!=="undefined") && _scannerActive; _scannerActive = false;
+  var old = document.getElementById("iw-att"); if(old) old.remove();
+  var d = document.createElement("div"); d.id = "iw-att";
+  d.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:999995;display:flex;align-items:center;justify-content:center;padding:16px;";
+  d.innerHTML = "<div style='background:#0a1628;border:2px solid #f59e0b;border-radius:14px;padding:16px;width:100%;max-width:380px;max-height:85vh;overflow-y:auto;color:#e2e8f0;'>"
+    +"<div style='font-weight:700;margin-bottom:2px;'>This barcode isn't in the system</div><div style='font-size:12px;color:#94a3b8;margin-bottom:8px;word-break:break-all;'>"+esc(code)+"</div>"
+    +"<div style='font-size:13px;margin-bottom:6px;'>Which product is it for?</div><input id='iw-att-q' class='inp' placeholder='Search the list...' autocomplete='off'><div id='iw-att-res' style='margin:8px 0;'></div>"
+    +"<button id='iw-att-skip' class='btn bg' style='width:100%;padding:10px;'>Skip this barcode</button></div>";
+  document.body.appendChild(d);
+  var res = document.getElementById("iw-att-res"), qi = document.getElementById("iw-att-q");
+  function show(){
+    var q = qi.value.trim().toLowerCase();
+    var list = (S.products||[]).filter(function(p){ return !q || p.name.toLowerCase().indexOf(q)>=0; }).slice(0, 8);
+    res.innerHTML = list.map(function(p){ return "<button class='btn bg' data-pid='"+p.id+"' style='width:100%;text-align:left;padding:9px;margin-bottom:4px;font-size:13px;'>"+esc(p.name)+(p.upc?" <span style='color:#64748b;'>(has a barcode)</span>":"")+"</button>"; }).join("") || "<div style='color:#64748b;font-size:12px;'>No match.</div>";
+  }
+  show(); qi.addEventListener("input", show);
+  function done(){ d.remove(); if(wasActive) _scannerActive = true; }
+  document.getElementById("iw-att-skip").onclick = done;
+  res.addEventListener("click", async function(ev){
+    var b = ev.target.closest("[data-pid]"); if(!b) return;
+    var p = (S.products||[]).find(function(x){ return x.id===b.getAttribute("data-pid"); }); if(!p) return;
+    if(p.upc && !confirm("\""+p.name+"\" already has a barcode. Replace it?")) return;
+    try { p.upc = code; await gs("updateProductUpcServer", {id:p.id, upc:code}); showToast("Barcode saved for "+p.name); d.remove(); iwQtyDialog(p.id, false); if(wasActive) _scannerActive = true; }
+    catch(err){ alert("Could not save the barcode: "+(err.message||err)); }
+  });
+}
+async function iwFinish(){
+  var iw = S._iw; if(!iw) return;
+  var st = iwStats(), unc = st.total - st.done;
+  if(!confirm("Save your inventory for "+(S.branchName||"this branch")+"?\n\n"+st.done+" products will get their counted quantity"+(unc?", "+unc+" uncounted products stay at 0":"")+"."+"\nProducts you switched off will be hidden for this branch.")) return;
+  try {
+    await initFirebase();
+    var hid = {}, qs = {};
+    iw.prods.forEach(function(p){ hid[p.id] = !iw.carry[p.id]; if(iw.carry[p.id] && iw.counts[p.id]!==undefined) qs[p.id] = iw.counts[p.id]; });
+    await _db.collection("config").doc("hiddenProducts_"+iw.br).set(hid, {merge:true});
+    if(Object.keys(qs).length) await _db.collection("config").doc("quantities_"+iw.br).set(qs, {merge:true});
+    await bsSave({invDone:true, invWiz:null});
+    showToast("Inventory saved ✓");
+    iwClose(false, true);
+  } catch(e){ alert("Could not save: "+(e.message||e)+"\n\nYour progress is still here. Try again."); }
+}
+async function iwClose(save, finished){
+  if(save) await iwSaveNow();
+  var iw = S._iw; if(iw) iw.open = false;
+  var ov = document.getElementById("iw-ov"); if(ov) ov.remove();
+  window._scannerNotFound = null; clearTimeout(window._iwT);
+  try { var rs = S._rs; if(rs && rs.kind==="wizard") rsClose(); } catch(x){}
+  try {
+    var fp = await gs("getProductsServer", {branch:S.branch||"willamette"});
+    if(fp && fp.products){ S.products = fp.products; lsSet("hub:products", S.products); }
+  } catch(x){}
+  S._iw = null;
+  try { var b = document.getElementById("iw-banner"); if(b) b.remove(); } catch(x){}
+  render();
+}
+
 function bsBanner(){
   var pg = document.getElementById("pg-dashboard");
   if(!pg || !S.branchSetup || S.branchSetup.complete || !(homeIsAdmin() || bsNewBranchMgr()) || pg.querySelector("#bs-banner")) return;
@@ -3463,6 +3713,7 @@ function rsNewCode(){
 function rsProduct(id){ return (S.products||[]).find(function(x){ return x.id===id; }) || null; }
 function rsPurposeLabel(rs){
   if(rs.kind==="register"){ var p = rsProduct(rs.productId); return "Registering a barcode" + (p ? ": "+p.name : ""); }
+  if(rs.kind==="wizard") return "Counting inventory";
   if(rs.kind==="restock") return "Building a restock request";
   if(rs.kind==="cart") return "Adding to the cart";
   if(rs.kind==="count") return rs.mode==="add" ? "Receiving stock" : "Counting stock";
@@ -3470,10 +3721,11 @@ function rsPurposeLabel(rs){
 }
 function rsTitle(rs){
   if(rs.kind==="register"){ var p = rsProduct(rs.productId); return "Register barcode" + (p ? ": "+p.name : ""); }
-  return {restock:"Scan items into the restock request", cart:"Scan items into the cart", count:"Count stock by scanning"}[rs.kind] || "Scan a barcode";
+  return {wizard:"Scan products to count them", restock:"Scan items into the restock request", cart:"Scan items into the cart", count:"Count stock by scanning"}[rs.kind] || "Scan a barcode";
 }
 function rsHint(rs){
   if(rs.kind==="register") return "Scan the barcode on the product.";
+  if(rs.kind==="wizard") return "Scan a product, then enter how many you have on your phone. An unknown barcode can be attached to a product on the computer.";
   if(rs.kind==="restock") return "Scan a product, then type the quantity on the computer.";
   if(rs.kind==="cart") return "Each scan adds one to the cart.";
   if(rs.kind==="count") return "Each scan adds one to the count. Nothing changes in inventory until you tap Apply.";
@@ -3582,6 +3834,18 @@ async function rsHandleScan(code, qty){
     if(S._rs!==rs || rs.closed) return;
   }
   if(rs.kind==="register"){ await rsRegister(code); return; }
+  if(rs.kind==="wizard"){
+    if(p){
+      scanBeep("ok"); qty = parseInt(qty)||0;
+      if(qty>0){ var wt = iwAddCount(p.id, qty); rsReport(true, "✓ "+p.name+" - counted "+wt, p); }
+      else { rsReport(true, "✓ "+p.name+" - enter the quantity on the computer", p); iwQtyDialog(p.id, false); }
+      rsRenderList(); return;
+    }
+    if(!canManageProducts()){ scanBeep("no"); rsReport(false, "⚠ Not in the system"); return; }
+    scanBeep("no"); rs.assign = {code:code, then:"wizard", q:"", showAll:false}; rs.hidden = false;
+    rsReport(false, "⚠ Not in the system - choose what to do on the computer");
+    rsShowModal(); return;
+  }
   if(rs.kind==="lookup"){
     if(p){ scanBeep("ok"); rs.assign = null; rsReport(true, "✓ "+p.name, p); rs.hidden = true; var el = document.getElementById("rs-modal"); if(el) el.remove(); rsUpdatePill(); rsShowCard(p.id); return; }
     if(!canManageProducts()){
@@ -3986,12 +4250,12 @@ async function rsPhoneBoot(code){
     var box = document.createElement("div");
     box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.8);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;";
     box.innerHTML = "<div style='background:#0f2040;border:2px solid #f59e0b;border-radius:14px;padding:18px;width:100%;max-width:340px;'>"
-      +"<div style='font-weight:800;font-size:16px;margin-bottom:4px;'>"+(pkind==="cart"?"Add to cart":"Restock request")+"</div>"
+      +"<div style='font-weight:800;font-size:16px;margin-bottom:4px;'>"+(pkind==="cart"?"Add to cart":pkind==="wizard"?"Inventory count":"Restock request")+"</div>"
       +"<div style='font-size:12px;color:#94a3b8;margin-bottom:12px;word-break:break-all;'>Barcode "+esc(codeText)+"</div>"
-      +"<div style='font-size:14px;margin-bottom:6px;'>"+(pkind==="cart"?"How many?":"How many to order?")+"</div>"
+      +"<div style='font-size:14px;margin-bottom:6px;'>"+(pkind==="cart"?"How many?":pkind==="wizard"?"How many do you have on hand?":"How many to order?")+"</div>"
       +"<input id='rsp-q' type='number' inputmode='numeric' min='1' value='1' style='width:100%;box-sizing:border-box;padding:12px;font-size:24px;text-align:center;border-radius:10px;border:1px solid #1e3a5f;background:#0a1628;color:#e2e8f0;margin-bottom:12px;'>"
       +"<div style='display:flex;gap:8px;'><button id='rsp-qno' style='flex:1;padding:12px;border-radius:8px;border:1px solid #475569;background:none;color:#94a3b8;font-size:15px;'>Skip</button>"
-      +"<button id='rsp-qok' style='flex:2;padding:12px;border-radius:8px;border:none;background:#f59e0b;color:#0a1628;font-weight:800;font-size:15px;'>"+(pkind==="cart"?"Add to cart":"Add to restock")+"</button></div></div>";
+      +"<button id='rsp-qok' style='flex:2;padding:12px;border-radius:8px;border:none;background:#f59e0b;color:#0a1628;font-weight:800;font-size:15px;'>"+(pkind==="cart"?"Add to cart":pkind==="wizard"?"Add to count":"Add to restock")+"</button></div></div>";
     document.body.appendChild(box);
     var qi = document.getElementById("rsp-q"); setTimeout(function(){ try{ qi.focus(); qi.select(); }catch(x){} }, 50);
     var done = function(add){ var n = Math.max(1, parseInt(qi.value)||1); box.remove(); qtyOpen = false; lastSeenAt = Date.now(); if(add) send(codeText, n); };
@@ -3999,7 +4263,7 @@ async function rsPhoneBoot(code){
     document.getElementById("rsp-qno").onclick = function(){ done(false); };
     qi.addEventListener("keydown", function(e){ if(e.key==="Enter") done(true); });
   };
-  var sendOrAsk = function(codeText){ if(pkind==="restock" || pkind==="cart") askQty(codeText); else send(codeText); };
+  var sendOrAsk = function(codeText){ if(pkind==="restock" || pkind==="cart" || pkind==="wizard") askQty(codeText); else send(codeText); };
   window._rspSend = send;
   // a barcode counts once; the same code counts again only after it has left the camera's view for a moment
   var accept = function(text){
@@ -7151,6 +7415,7 @@ async function handleAction(a,v,el,e){
     try { if(await rsAction(a, v)) return; } catch(err){ console.error("Scan error:", err); showToast("Scan error: "+err.message); return; }
   }
   if(a==="ps-toggle-cat"){ prodSetSetOpen(v, null); return; }
+  if(a==="iw-open"){ iwOpen(); return; }
   if(a==="ps-low-zero"){
     if(!confirm("Set every product's Low At to 0 for this branch only? Other branches are not affected.")) return;
     try {
@@ -8039,7 +8304,7 @@ function render(){
 }
 
 // ─── Dashboard ────────────────────────────────────────────────────────────────
-function renderDash(){ renderDash0(); try{ bsBanner(); }catch(e){} }
+function renderDash(){ renderDash0(); try{ bsBanner(); }catch(e){} try{ iwBanner(); }catch(e){} }
 function renderDash0(){
   var pg = document.getElementById("pg-dashboard");
   if(!pg) return;
@@ -9808,6 +10073,7 @@ async function onBarcodeScanned(code){
     } else {
       document.getElementById("scanner-result").textContent = "⚠ Product not found for barcode: "+code;
       document.getElementById("scanner-result").style.color = "#f59e0b";
+      if(window._scannerNotFound) window._scannerNotFound(code);
     }
   }
 }
@@ -11341,6 +11607,7 @@ function renderSettings(){
     body = "<h2 style='font-size:18px;font-weight:700;margin-bottom:4px;'>Products</h2>"
       +"<div style='font-size:12px;color:#64748b;margin-bottom:10px;'>"+(S.products||[]).length+" products in "+Object.keys(nCats).length+" categories</div>"
       +"<input id='ps-search' class='inp' placeholder='🔍 Search products...' value='"+esc(S._prodSearch||"")+"' style='margin-bottom:8px;'>"
+      +((iwIsNewBranch() && (S.role==="manager"||S.role==="superadmin"))?"<button class='btn bp' data-a='iw-open' style='width:100%;padding:10px;font-size:13px;margin-bottom:8px;'>Inventory Setup Wizard</button>":"")
       +((S.role==="manager"||S.role==="superadmin")?"<button class='btn bg' data-a='ps-low-zero' style='width:100%;padding:10px;font-size:13px;margin-bottom:8px;'>Set Low Threshold to Zero</button>":"")
       +"<div style='display:flex;gap:8px;margin-bottom:10px;'>"
       +"<button class='btn bg' data-a='ps-expand-all' style='flex:1;padding:8px;font-size:12px;'>Expand all</button>"
