@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.23";
+const APP_VERSION = "6.16.24";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -2015,8 +2015,21 @@ async function saSendWelcome(mgr, branchName){
   var wTmp = tmpPinOf(mgr);
   if(!(mgr.isTemp && wTmp)) return {ok:false, error: mgr.isTemp ? "nopin" : "already"};
   var m = saWelcomeEmail(Object.assign({}, mgr, {tempPin:wTmp}), branchName);
+  // attach the Manager Quick Start Guide (a PDF that sits next to index.html); if it can't be loaded the email still goes out without it
+  var atts = [];
   try {
-    var res = await estBridge("sendEmail", {to:mgr.email, subject:m.subject, body:m.text, htmlBody:m.html,
+    var gr = await fetch(new URL("Admin_Hub_Manager_Quick_Start.pdf", location.href).href, {cache:"no-store"});
+    var ct = gr.ok ? String(gr.headers.get("content-type")||"") : "";
+    if(gr.ok && ct.toLowerCase().indexOf("html")<0){
+      var u8 = new Uint8Array(await gr.arrayBuffer()), bin = "";
+      for(var gi=0; gi<u8.length; gi+=8192) bin += String.fromCharCode.apply(null, u8.subarray(gi, gi+8192));
+      if(u8.length>1000){ atts.push({name:"Admin Hub - Manager Quick Start Guide.pdf", mimeType:"application/pdf", base64:btoa(bin)});
+        m.text = m.text.replace("\n\nFox Pest Control", "\n\nA short Quick Start Guide (PDF) is attached. It walks you through setting up your branch, step by step.\n\nFox Pest Control");
+        m.html = m.html.replace("so it opens like an app.</p>", "so it opens like an app.</p><p style='font-size:14px;margin-top:14px;'>&#128206; A short <b>Quick Start Guide</b> (PDF) is attached. It walks you through setting up your branch, step by step.</p>"); }
+    }
+  } catch(x){}
+  try {
+    var res = await estBridge("sendEmail", {to:mgr.email, subject:m.subject, body:m.text, htmlBody:m.html, attachments:atts,
       replyTo:(S.currentUser && S.currentUser.email) || "", senderName:"Fox Pest Control"});
     return (res && res.ok) ? {ok:true} : {ok:false, error:(res && res.error) || "The email service didn't respond."};
   } catch(err){ return {ok:false, error:err.message}; }
