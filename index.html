@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.20";
+const APP_VERSION = "6.16.21";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5139,6 +5139,11 @@ async function gs(fn, data){
         await fbSet("restockOrders", rid, Object.assign({}, roIn, {id:rid, branch:roIn.branch||data.branch||S.branch||"willamette", updatedAt:new Date().toISOString()}));
         return {ok:true, id:rid};
       }
+      case "deleteRestockOrder": {
+        await initFirebase();
+        await _db.collection("restockOrders").doc(String(data.id)).delete();
+        return {ok:true};
+      }
       case "getRestockOrders": {
         await initFirebase();
         var roSnap = await _db.collection("restockOrders").orderBy("date","desc").get();
@@ -7170,6 +7175,18 @@ async function handleAction(a,v,el,e){
   if(a==="print-restock") { showPrintDialog("restock"); return; }
   if(a==="print-submit") { doPrint(); return; }
   if(a==="print-cancel") { document.getElementById("print-modal").remove(); return; }
+  if(a==="restock-delete-order") {
+    var dord = S.restockOrders.find(function(o){ return o.id===v; });
+    if(!dord) return;
+    if(!confirm("Delete order "+String(v).slice(-6)+" ("+(dord.status||"")+")? This removes it from the history and cannot be undone.")) return;
+    gs("deleteRestockOrder", {id:v}).then(function(r){
+      if(r && r.ok===false){ alert("Could not delete: "+(r.error||"unknown error")); return; }
+      S.restockOrders = S.restockOrders.filter(function(o){ return o.id!==v; });
+      lsSet("hub:restockOrders", S.restockOrders);
+      renderRestock();
+    }).catch(function(e){ alert("Could not delete: "+(e&&e.message||e)); });
+    return;
+  }
   if(a==="restock-cancel-order") {
     if(confirm("Cancel this restock order? It will be marked as Cancelled.")){
       var ord = S.restockOrders.find(function(o){ return o.id===v; });
@@ -12304,6 +12321,7 @@ function renderRestock(){
             +"<div style='flex:1;'><div style='font-weight:600;font-size:14px;'>Order "+o.id.slice(-6)+"</div>"
             +"<div style='color:#64748b;font-size:12px;margin-top:2px;'>"+fd(o.date)+" &bull; "+o.items.length+" item"+(o.items.length>1?"s":"")+"</div></div>"
             +"<span class='sbdg' style='background:"+sc+"22;color:"+sc+";'>"+o.status+"</span>"
+            +"<button class='btn bd' style='padding:5px 10px;font-size:12px;flex:none;' data-a='restock-delete-order' data-v='"+o.id+"'>Delete</button>"
             +"</div>";
         }).join("")
       : "");
