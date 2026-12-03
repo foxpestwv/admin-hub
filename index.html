@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.19";
+const APP_VERSION = "6.16.20";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5058,7 +5058,7 @@ async function gs(fn, data){
       }
       case "saveSignRequest": {
         var srId2 = data.id||"sr_"+Date.now();
-        await fbSet("signRequests", srId2, Object.assign({}, data, {id:srId2}));
+        await fbSet("signRequests", srId2, Object.assign({branch:(S.branch||"willamette")}, data, {id:srId2}));
         return {ok:true, id:srId2};
       }
       case "updateSignRequest": {
@@ -5154,7 +5154,7 @@ async function gs(fn, data){
       }
       case "saveSignRequest": {
         var srId2 = data.id||"sr_"+Date.now();
-        await fbSet("signRequests", srId2, Object.assign({}, data, {id:srId2}));
+        await fbSet("signRequests", srId2, Object.assign({branch:(S.branch||"willamette")}, data, {id:srId2}));
         return {ok:true, id:srId2};
       }
       case "updateSignRequest": {
@@ -5372,7 +5372,7 @@ async function gs(fn, data){
         var srId = data.id || "sr_"+Date.now();
         // Store managerSig separately to avoid Firestore 1MB limit
         var managerSig = data.managerSig||"";
-        var dataToStore = Object.assign({}, data, {id:srId, status:"Pending", createdAt:new Date().toISOString()});
+        var dataToStore = Object.assign({branch:(S.branch||"willamette")}, data, {id:srId, status:"Pending", createdAt:new Date().toISOString()});
         // Truncate managerSig in main doc to save space, store full version in separate doc
         if(managerSig && managerSig.length > 50000){
           dataToStore.managerSig = managerSig.substring(0,100)+"...STORED_SEPARATELY";
@@ -5397,6 +5397,7 @@ async function gs(fn, data){
           var s = signers[si];
           var rowId = msId+"-"+(si+1);
           await fbSet("signRequests", rowId, {
+            branch: data.branch||S.branch||"willamette",
             id: rowId,
             multiSignId: msId,
             date: new Date().toISOString(),
