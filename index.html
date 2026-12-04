@@ -467,7 +467,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.24";
+const APP_VERSION = "6.16.25";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -8046,6 +8046,7 @@ async function handleAction(a,v,el,e){
   if(a==="theme-close"){ themeDialogClose(); return; }
   if(a==="theme-user"){ await themeSetUser(v); themeRefreshUi(); return; }
   if(a==="theme-branch"){ await themeSetBranch(v); themeRefreshUi(); return; }
+  if(a==="send-mgr-invite") { await sendMgrInvite(parseInt(v)); return; }
   if(a==="send-invite") { await sendTechInvite(parseInt(v)); return; }
   if(a==="send-login-email") { sendLoginEmail("tech", parseInt(v)); return; }
   if(a==="send-mgr-login-email") { sendLoginEmail("manager", parseInt(v)); return; }
@@ -11550,6 +11551,7 @@ function renderSettings(){
         +"<div style='display:flex;flex-direction:column;gap:4px;'>"
         +"<button class='btn bg' style='padding:5px 10px;font-size:12px;' data-a='edit-mgr' data-v='"+i+"'>Edit</button>"
         +"<button class='btn bg' style='padding:5px 10px;font-size:12px;' data-a='reset-mgr-pin' data-v='"+i+"'>Reset PIN</button>"
+        +"<button class='btn bg' style='padding:5px 10px;font-size:12px;' data-a='send-mgr-invite' data-v='"+i+"'>Invite</button>"
         +(S.managers.length>1?"<button class='btn bd' style='padding:5px 10px;font-size:12px;background:#7f1d1d;' data-a='del-mgr' data-v='"+i+"'>Remove</button>":"")
         +"</div></div></div>";
     }).join("");
@@ -15582,6 +15584,25 @@ async function sendTechInvite(idx){
   showToast(res.ok ? "Invite sent to "+acct.email+" ✓" : (res.error==="nopin" ? "Couldn't send: use Reset PIN first, then Invite" : "Invite didn't send: "+res.error));
 }
 
+// Invite button on a manager: the same welcome email (with the Quick Start Guide) the first manager and technicians get
+async function sendMgrInvite(idx){
+  var acct = S.managers[idx];
+  if(!acct){ showToast("Account not found."); return; }
+  if(!acct.email){ alert("No email address is set for "+acct.name+". Add their email first."); return; }
+  if(!(acct.isTemp && tmpPinOf(acct))){
+    var msg = acct.isTemp ? "The temporary PIN for "+acct.name+" can't be shown again." : acct.name+" has already set their own PIN.";
+    if(!confirm(msg+"\n\nSet a new temporary PIN and send them the invite?")) return;
+    var np = prompt("New temporary PIN for "+acct.name+" (exactly 4 digits):");
+    if(!/^[0-9]{4}$/.test(np||"")){ alert("The temporary PIN must be exactly 4 digits - the login keypad only accepts 4."); return; }
+    acct.pin = ""; acct.tempPin = np; acct.isTemp = true; acct.needsReset = false;
+    S.managers[idx] = acct; save();
+    await saveAccountsToSheet();
+  }
+  showToast("Sending invite...");
+  var res = await saSendWelcome(acct, S.branchName || "your branch");
+  showToast(res.ok ? "Invite sent to "+acct.email+" ✓" : (res.error==="nopin" ? "Couldn't send: use Reset PIN first, then Invite" : "Invite didn't send: "+res.error));
+}
+
 async function sendLoginEmail(role, idx){
   const acct = role==="manager" ? S.managers[idx] : S.techAccounts[idx];
   if(!acct){ alert("Account not found."); return; }
@@ -15639,6 +15660,7 @@ async function addManager(){
   await saveAccountsToSheet();
   showToast(name.trim()+" added ✓");
   render();
+  if(confirm("Send "+name.trim()+" a welcome email now?\n\nIt includes the web address, their login email, the temporary PIN and the Quick Start Guide.")) sendMgrInvite(S.managers.length-1);
 }
 
 function delManager(i){
