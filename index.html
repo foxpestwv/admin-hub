@@ -468,7 +468,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.26";
+const APP_VERSION = "6.16.27";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5086,31 +5086,32 @@ async function gs(fn, data){
       case "getCheckouts": {
         await initFirebase();
         var coBranch = data&&data.branch;
-        // Try checkouts collection first, fall back to orderHistory
-        var coSnap = await _db.collection("checkouts").get().catch(function(){ return {docs:[]}; });
-        var coData = coSnap.docs.map(function(d){ return d.data(); });
-        if(coData.length===0){
-          var ohSnap = await _db.collection("orderHistory").get().catch(function(){ return {docs:[]}; });
-          coData = ohSnap.docs.map(function(d){
-            var rec = d.data();
-            var items = typeof rec.items==="string" ? JSON.parse(rec.items||"[]") : (rec.items||[]);
-            // Flatten items into individual checkout records
-            return items.map(function(item){
-              return {
-                tech: rec.tech||rec.techName||rec.requestedBy||"Unknown",
-                techName: rec.tech||rec.techName||rec.requestedBy||"Unknown",
-                product: item.name||"",
-                name: item.name||"",
-                qty: item.approvedQty||item.qty||0,
-                unit: item.unit||"",
-                date: rec.date||rec.approvedAt||"",
-                branch: rec.branch||"willamette"
-              };
-            });
-          }).reduce(function(a,b){ return a.concat(b); }, []);
-        }
-        if(coBranch) coData = coData.filter(function(c){ return (c.branch||"willamette")===coBranch; });
-        return {checkouts: coData};
+        // newest first; both sources are read newest-first and capped, so the list is current and cheap
+        var coQ = async function(name){
+          try { return (await _db.collection(name).orderBy("date","desc").limit(300).get()).docs; }
+          catch(e){ try { return (await _db.collection(name).get()).docs; } catch(e2){ return []; } }
+        };
+        var coDocs = await coQ("checkouts"), ohDocs2 = await coQ("orderHistory");
+        var flat = function(rec, mapItem){
+          var items = rec.items; if(typeof items==="string"){ try{ items = JSON.parse(items||"[]"); }catch(e){ items = []; } }
+          return (items||[]).map(mapItem);
+        };
+        var out = [];
+        coDocs.forEach(function(d){
+          var rec = d.data(), br = rec.branch||"willamette";
+          if(rec.product){ out.push({tech:rec.tech||"Unknown", techName:rec.tech||"Unknown", product:rec.product, name:rec.product, qty:rec.qty||0, unit:rec.unit||"", date:rec.date||"", branch:br}); }
+          else { out = out.concat(flat(rec, function(it){ return {tech:rec.tech||"Unknown", techName:rec.tech||"Unknown", product:it.name||it.product||"", name:it.name||it.product||"", qty:it.qty||0, unit:it.unit||"", date:rec.date||"", branch:br}; })); }
+        });
+        ohDocs2.forEach(function(d){
+          var rec = d.data();
+          out = out.concat(flat(rec, function(item){ return {
+            tech: rec.tech||rec.techName||rec.requestedBy||"Unknown", techName: rec.tech||rec.techName||rec.requestedBy||"Unknown",
+            product: item.name||"", name: item.name||"", qty: item.approvedQty||item.qty||0, unit: item.unit||"",
+            date: rec.date||rec.approvedAt||"", branch: rec.branch||"willamette" }; }));
+        });
+        if(coBranch) out = out.filter(function(c){ return (c.branch||"willamette")===coBranch; });
+        out.sort(function(a,b){ return String(b.date||"").localeCompare(String(a.date||"")); });
+        return {checkouts: out.slice(0, 300)};
       }
       case "getProducts": {
         var prodBranch = (data&&data.branch)||"willamette";
@@ -5295,13 +5296,14 @@ async function gs(fn, data){
       // ── CHECKOUT ─────────────────────────────────────────────────────────────
       case "logCheckout": {
         var coId = "co_"+Date.now();
-        await fbSet("checkouts", coId, {
+        await fbSet("checkouts", coId, Object.assign({}, data, {
           id: coId,
-          date: new Date().toISOString(),
+          date: data.date||new Date().toISOString(),
           tech: data.tech||"",
           items: data.items||[],
-          by: data.by||S.managerName||""
-        });
+          by: data.by||S.managerName||"",
+          branch: data.branch||S.branch||"willamette"
+        }));
         return {ok:true};
       }
 
@@ -9046,7 +9048,7 @@ async function checkoutHistory(){
   var result = await gs("getCheckouts", {branch:S.branch||"willamette"});
   var checkouts = (result&&result.checkouts)||S.checkouts||[];
   pg.innerHTML = `<div style="display:flex;gap:10px;align-items:center;margin-bottom:16px;"><button class="btn bg" data-a="inv-view" data-v="list">Back</button><h2 style="font-size:18px;font-weight:700;">Checkout History</h2></div>
-    ${checkouts.length===0?`<div style="text-align:center;color:#475569;padding:40px;">No checkouts yet.</div>`:checkouts.slice(0,50).map(c=>`<div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><div style="flex:1;"><div style="font-weight:600;font-size:13px;">${esc(c.product||c.name||"")}</div><div style="color:#475569;font-size:12px;">${esc(c.tech||c.techName||"")} - ${fd(c.date)}</div></div><div style="text-align:right;"><div style="font-weight:700;color:#ef4444;font-size:14px;">-${c.qty}</div><div style="color:#475569;font-size:11px;">${esc(c.unit||"")}</div></div></div>`).join("")}`;
+    ${checkouts.length===0?`<div style="text-align:center;color:#475569;padding:40px;">No checkouts yet.</div>`:checkouts.slice(0,200).map(c=>`<div class="card" style="display:flex;align-items:center;gap:10px;margin-bottom:8px;"><div style="flex:1;"><div style="font-weight:600;font-size:13px;">${esc(c.product||c.name||"")}</div><div style="color:#475569;font-size:12px;">${esc(c.tech||c.techName||"")} - ${fd(c.date)}</div></div><div style="text-align:right;"><div style="font-weight:700;color:#ef4444;font-size:14px;">-${c.qty}</div><div style="color:#475569;font-size:11px;">${esc(c.unit||"")}</div></div></div>`).join("")}`;
 }
 
 
