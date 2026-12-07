@@ -468,7 +468,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.27";
+const APP_VERSION = "6.16.28";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5087,9 +5087,9 @@ async function gs(fn, data){
         await initFirebase();
         var coBranch = data&&data.branch;
         // newest first; both sources are read newest-first and capped, so the list is current and cheap
+        // older records keep their dates in different text formats, so the database can't sort them; read them all and sort by the real date here
         var coQ = async function(name){
-          try { return (await _db.collection(name).orderBy("date","desc").limit(300).get()).docs; }
-          catch(e){ try { return (await _db.collection(name).get()).docs; } catch(e2){ return []; } }
+          try { return (await _db.collection(name).get()).docs; } catch(e){ return []; }
         };
         var coDocs = await coQ("checkouts"), ohDocs2 = await coQ("orderHistory");
         var flat = function(rec, mapItem){
@@ -5110,7 +5110,9 @@ async function gs(fn, data){
             date: rec.date||rec.approvedAt||"", branch: rec.branch||"willamette" }; }));
         });
         if(coBranch) out = out.filter(function(c){ return (c.branch||"willamette")===coBranch; });
-        out.sort(function(a,b){ return String(b.date||"").localeCompare(String(a.date||"")); });
+        var tm = function(d){ var t = Date.parse(d && d.toDate ? d.toDate().toISOString() : d); return isNaN(t) ? 0 : t; };
+        out.forEach(function(c){ c._t = tm(c.date); if(c._t) c.date = new Date(c._t).toISOString(); });
+        out.sort(function(a,b){ return b._t - a._t; });
         return {checkouts: out.slice(0, 300)};
       }
       case "getProducts": {
