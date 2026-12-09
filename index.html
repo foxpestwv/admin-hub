@@ -506,7 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.35";
+const APP_VERSION = "6.16.37";
+// What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4685,10 +4687,15 @@ function showUpdateBanner(note){
   banner.id = "update-banner";
   banner.style.cssText = "position:fixed;top:0;left:0;right:0;background:#f59e0b;color:#000;padding:10px 16px;display:flex;align-items:center;justify-content:space-between;z-index:2147483000;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.4);";
   var msg = document.createElement("span");
-  msg.textContent = "Update available" + (note ? " \u2014 " + note : "");
+  msg.style.cssText = "flex:1;min-width:0;line-height:1.35;padding-right:10px;";
+  if(note && note.join){
+    msg.innerHTML = "Update available. What's new:" + note.map(function(n){ return "<div style='font-weight:500;'>\u2022 "+esc(n)+"</div>"; }).join("");
+  } else {
+    msg.textContent = "Update available" + (note ? " \u2014 " + note : "");
+  }
   var btn = document.createElement("button");
   btn.textContent = "Update Now";
-  btn.style.cssText = "background:#000;color:#f59e0b;border:none;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px;";
+  btn.style.cssText = "background:#000;color:#f59e0b;border:none;padding:6px 14px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px;flex:none;";
   btn.onclick = function(){ window.location.href = window.location.pathname + "?v=" + Date.now(); };
   banner.appendChild(msg);
   banner.appendChild(btn);
@@ -4706,7 +4713,15 @@ async function checkForUpdates(silent){
         var m = txt.match(/const\s+APP_VERSION\s*=\s*["']([0-9.]+)["']/);
         if(m){
           window._latestVersion = m[1];
-          if(versionCmp(APP_VERSION, m[1]) < 0) showUpdateBanner("New features and fixes");
+          if(versionCmp(APP_VERSION, m[1]) < 0){
+            // the new page lists what changed: show every note newer than the version this phone is running (newest first, at most 4)
+            var notes = [];
+            try {
+              var nm = txt.match(/const\s+APP_NOTES\s*=\s*(\{[^\n]*\});/);
+              if(nm){ var all = JSON.parse(nm[1]); Object.keys(all).filter(function(v){ return versionCmp(v, APP_VERSION) > 0 && versionCmp(v, m[1]) <= 0; }).sort(versionCmp).reverse().forEach(function(v){ notes.push(all[v]); }); }
+            } catch(x){}
+            showUpdateBanner(notes.length ? notes.slice(0,4) : "New features and fixes");
+          }
           return;
         }
       }
@@ -6797,26 +6812,34 @@ async function loadBranchList(){
   if(isScanPage()) return;
   var listDiv = document.getElementById("branch-list");
   if(!listDiv) return;
-  listDiv.innerHTML = "<div style='text-align:center;color:#64748b;padding:10px;'>Loading...</div>";
-  try {
-    var res = await gs("getBranches", null);
-    var branches = res&&res.branches||[];
-    if(!branches.length) branches = Object.keys(BRANCHES).map(function(k){ return {id:k, name:BRANCHES[k].name}; });   // never show an empty list
-    var icons = {willamette:"🌲", spokane:"🏔"};
+  var icons = {willamette:"🌲", spokane:"🏔"};
+  var paint = function(branches){
     listDiv.innerHTML = branches.map(function(b){
-      var icon = icons[b.id]||"🏢";
-      return "<button class='btn bg branch-btn' data-bid='"+b.id+"' data-bname='"+b.name+"' style='width:100%;padding:14px;font-size:15px;margin-bottom:10px;'>"+icon+" "+b.name+"</button>";
+      return "<button class='btn bg branch-btn' data-bid='"+esc(b.id)+"' data-bname='"+esc(b.name)+"' style='width:100%;padding:14px;font-size:15px;margin-bottom:10px;'>"+(icons[b.id]||"🏢")+" "+esc(b.name)+"</button>";
     }).join("");
-  } catch(e){
-    listDiv.innerHTML = "<button class='btn bg branch-btn' data-bid='willamette' data-bname='Willamette Valley' style='width:100%;padding:14px;font-size:15px;margin-bottom:10px;'>🌲 Willamette Valley</button>"
-      +"<button class='btn bg branch-btn' data-bid='spokane' data-bname='Spokane' style='width:100%;padding:14px;font-size:15px;'>🏔 Spokane</button>";
-  }
-  // Attach click handlers directly to branch buttons
-  listDiv.querySelectorAll(".branch-btn").forEach(function(btn){
-    btn.addEventListener("click", function(){
-      selectBranch(btn.getAttribute("data-bid"), btn.getAttribute("data-bname"));
+    listDiv.querySelectorAll(".branch-btn").forEach(function(btn){
+      btn.addEventListener("click", function(){ selectBranch(btn.getAttribute("data-bid"), btn.getAttribute("data-bname")); });
     });
-  });
+  };
+  var builtIn = Object.keys(BRANCHES).map(function(k){ return {id:k, name:BRANCHES[k].name}; });
+  var cached = lsGet("hub:branchList");
+  if(cached && cached.length) paint(cached); else listDiv.innerHTML = "<div style='text-align:center;color:#64748b;padding:10px;'>Loading...</div>";
+  // The list is read from the database, which needs the quiet sign-in to be finished first: try again a few times before giving up,
+  // and never replace a list we already have with the two built-in branches just because one read failed.
+  var branches = null;
+  for(var i=0; i<4 && !branches; i++){
+    try {
+      var res = await gs("getBranches", null);
+      var got = res && res.branches || [];
+      if(got.length) branches = got;
+    } catch(e){}
+    if(!branches) await new Promise(function(r){ setTimeout(r, 900*(i+1)); });
+  }
+  if(branches){ lsSet("hub:branchList", branches.map(function(b){ return {id:b.id, name:b.name}; })); paint(branches); }
+  else if(!(cached && cached.length)){
+    paint(builtIn);
+    setTimeout(function(){ if(!S.role && document.getElementById("login-step-branch").style.display!=="none") loadBranchList(); }, 5000);   // keep trying quietly
+  }
 }
 
 function logout(){
