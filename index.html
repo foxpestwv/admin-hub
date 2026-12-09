@@ -134,7 +134,8 @@ input,textarea,select,button{font-family:inherit;}
     <div id="login-step-email" style="display:none;">
       <button onclick="showBranchStep()" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;padding:0;margin-bottom:12px;">← Change Branch</button>
       <label style="display:block;font-size:12px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">Your Email</label>
-      <input type="email" id="login-email" class="inp" placeholder="yourname@fox-marketingservices.com" style="margin-bottom:12px;">
+      <input type="email" id="login-email" name="email" autocomplete="email" class="inp" placeholder="yourname@fox-marketingservices.com" style="margin-bottom:6px;">
+      <div id="saved-email-row" style="display:none;text-align:right;margin-bottom:6px;"><button type="button" id="forget-email-btn" style="background:none;border:none;color:#64748b;font-size:12px;cursor:pointer;text-decoration:underline;">Forget saved email</button></div>
       <div id="email-err" style="text-align:center;color:#ef4444;font-size:13px;margin-bottom:12px;min-height:20px;"></div>
       <button class="btn bp" id="email-next-btn" style="width:100%;padding:12px;font-size:15px;">Continue</button>
     </div>
@@ -410,6 +411,46 @@ function selectBranch(branchId, branchNameArg){
   if(disp) disp.textContent = "Fox Pest Control - " + S.branchName;
   document.getElementById("login-step-branch").style.display = "none";
   document.getElementById("login-step-email").style.display = "block";
+  emailPrefill();
+}
+
+// ─── Remember my email (this device only) ────────────────────────────────────
+// Saved per device and per branch, only if the person says yes after signing in.
+function emailPrefill(){
+  var inp = document.getElementById("login-email"), row = document.getElementById("saved-email-row");
+  if(!inp) return;
+  var sv = lsGet("hub:savedEmail");
+  var ok = sv && sv.email && sv.branch===S.branch;
+  if(ok && !inp.value) inp.value = sv.email;
+  if(row) row.style.display = ok ? "block" : "none";
+}
+function emailForget(){
+  lsSet("hub:savedEmail", null);
+  var inp = document.getElementById("login-email"), row = document.getElementById("saved-email-row");
+  if(inp) inp.value = ""; if(row) row.style.display = "none";
+}
+function emailOfferSave(){
+  try {
+    var em = String(loginEmail || (S.currentUser && S.currentUser.email) || "").toLowerCase();
+    if(!em || S.branch==="all" || S.role==="superadmin") return;
+    var sv = lsGet("hub:savedEmail");
+    if(sv && sv.email===em && sv.branch===S.branch) return;
+    if(lsGet("hub:savedEmailNever")) return;
+    if(document.getElementById("email-save-offer")) return;
+    var d = document.createElement("div"); d.id = "email-save-offer";
+    d.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100000;display:flex;align-items:center;justify-content:center;padding:20px;";
+    d.innerHTML = "<div style='background:#0f1f38;border:1px solid #1e3a5f;border-radius:16px;padding:22px;max-width:340px;width:100%;color:#e2e8f0;'>"
+      +"<div style='font-size:16px;font-weight:700;margin-bottom:8px;'>Save your email on this device?</div>"
+      +"<div style='font-size:13px;color:#94a3b8;margin-bottom:16px;'>Next time you sign in, <b>"+esc(em)+"</b> will already be filled in. You will still enter your PIN. Only choose this on your own phone or computer.</div>"
+      +"<button class='btn bp' id='esv-yes' style='width:100%;padding:12px;margin-bottom:8px;'>Yes, save it</button>"
+      +"<button class='btn bg' id='esv-no' style='width:100%;padding:12px;margin-bottom:8px;'>Not now</button>"
+      +"<button id='esv-never' style='background:none;border:none;color:#64748b;font-size:12px;width:100%;cursor:pointer;'>Don't ask again on this device</button></div>";
+    document.body.appendChild(d);
+    var close = function(){ d.remove(); };
+    d.querySelector("#esv-yes").onclick = function(){ lsSet("hub:savedEmail", {email:em, branch:S.branch}); close(); try{ showToast("Email saved on this device"); }catch(x){} };
+    d.querySelector("#esv-no").onclick = close;
+    d.querySelector("#esv-never").onclick = function(){ lsSet("hub:savedEmailNever", true); close(); };
+  } catch(x){}
 }
 
 function load(){
@@ -425,15 +466,12 @@ function load(){
     var bs = document.getElementById("login-step-branch");
     var es = document.getElementById("login-step-email");
     if(bs && es && !S.role){
-      if(S.branchChosen && S.branch){
-        // Returning user - skip branch selector
-        bs.style.display = "none";
-        es.style.display = "block";
-      } else {
-        // New user or branch not chosen - show selector
-        bs.style.display = "block";
-        es.style.display = "none";
-      }
+      // Signed out always means the branch list first: a phone that was last used for another branch must never open on the wrong one
+      bs.style.display = "block";
+      es.style.display = "none";
+      var _lr = document.getElementById("login-step-role"), _lp = document.getElementById("login-step-pin");
+      if(_lr) _lr.style.display = "none"; if(_lp) _lp.style.display = "none";
+      var _ld = document.getElementById("login-branch-display"); if(_ld) _ld.textContent = "Fox Pest Control";
     }
   }, 50);
   // Validate orders format - if stored as arrays (old format), clear them so fresh load happens
@@ -468,7 +506,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.33";
+const APP_VERSION = "6.16.35";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -6330,6 +6368,7 @@ function showEmailStep(){
   document.getElementById("login-step-email").style.display="block";
   loginEmail=""; loginRole="";
   pin=""; dots();
+  emailPrefill();
   var err=document.getElementById("email-err");
   if(err) err.textContent="";
 }
@@ -6656,6 +6695,7 @@ function login(role){
   // Don't call saveAccountsToSheet here - it overwrites branch accounts
   // Show welcome splash after login
   setTimeout(function(){ showWelcomeSplash(); }, 600);
+  setTimeout(emailOfferSave, 4500);
 }
 
 function showAdminLogin(){
@@ -15870,6 +15910,7 @@ if(_guestToken){
 }
 
 load(); // Load from localStorage immediately - fast
+document.addEventListener("click", function(e){ if(e.target && e.target.id==="forget-email-btn") emailForget(); });
 // Load branch list on initial page load
 setTimeout(function(){ if(!S.role) loadBranchList(); }, 100);
 
