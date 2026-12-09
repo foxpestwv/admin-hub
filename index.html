@@ -468,7 +468,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.28";
+const APP_VERSION = "6.16.29";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5266,6 +5266,22 @@ async function gs(fn, data){
           S._cachedAdjLog.unshift([data.date,data.product,data.unit,data.qtyBefore,data.qtyAfter,data.change,data.tech,data.reason]);
         }
         return {ok:true};
+      }
+      case "getReceivedStock": {
+        await initFirebase();
+        var rsSnap = await _db.collection("adjustmentLog").get();     // all of it: older entries keep their dates in other text formats, so the database cannot sort them
+        var rsBranch = (data&&data.branch)||S.branch||"willamette", rsOut = [];
+        rsSnap.docs.forEach(function(d){
+          var o = d.data();
+          if((o.branch||"willamette")!==rsBranch) return;
+          if(String(o.reason||o.note||"").toLowerCase().indexOf("restock received")!==0) return;
+          var raw = o.date; var t = Date.parse(raw && raw.toDate ? raw.toDate().toISOString() : raw); if(isNaN(t)) return;
+          var b = o.qtyBefore!==undefined ? o.qtyBefore : o.oldQty, a2 = o.qtyAfter!==undefined ? o.qtyAfter : o.newQty;
+          var bn = Number(b), an = Number(a2), hasBoth = b!==undefined && b!==null && a2!==undefined && a2!==null && !isNaN(bn) && !isNaN(an);
+          var qty = hasBoth ? an-bn : Number(o.change||o.qty||0);
+          rsOut.push({t:t, product:o.productName||o.product||o.name||"", pid:o.productId||"", unit:o.unit||"", before:hasBoth?bn:null, after:hasBoth?an:null, qty:qty, by:o.tech||o.by||o.manager||""});
+        });
+        return {rows: rsOut};
       }
       case "getAdjustmentLog": {
         await initFirebase();
@@ -10425,11 +10441,83 @@ function updateCartBadge(){
   }
 }
 
+// ── Spend by Month: stock received (inventory adjustments with the reason "Restock Received") priced at each product's price ──
+function spMoney(n){ return "$"+(Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
+function spUnitPrice(p){ return p ? (p.trackAs==="individual" ? (Number(p.price)||0)/(Number(p.unitsPerCase)||1) : (Number(p.price)||0)) : 0; }
+function spMonthRange(ym){ var a = String(ym||"").split("-"), y = parseInt(a[0],10), m = parseInt(a[1],10); return [new Date(y, m-1, 1).getTime(), new Date(y, m, 1).getTime()]; }
+function spAggregate(rows, from, to){
+  var by = {};
+  rows.forEach(function(r){
+    if(r.t<from || r.t>=to || !(r.qty>0)) return;
+    var k = r.pid || r.product, g = by[k];
+    if(!g){ var p = (S.products||[]).find(function(x){ return (r.pid && x.id===r.pid) || x.name===r.product; }); g = by[k] = {name:r.product, unit:r.unit||(p&&p.unit)||"", cat:(p&&p.category)||"", up:spUnitPrice(p), units:0, entries:[]}; }
+    g.units += r.qty; g.entries.push(r);
+  });
+  var list = Object.keys(by).map(function(k){ var g = by[k]; g.spend = g.units*g.up; return g; });
+  return list;
+}
+async function runSpendReport(reload){
+  var pg = document.getElementById("pg-reports"); if(!pg) return;
+  var sp = S._sp = S._sp || {};
+  if(!sp.ym){ var n = new Date(); sp.ym = n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0"); }
+  if(!sp.show) sp.show = "both";
+  if(reload || !sp.rows){
+    pg.innerHTML = "<div style='text-align:center;padding:40px;color:#64748b;'>Loading stock received...</div>";
+    try { var res = await gs("getReceivedStockServer", {branch:S.branch||"willamette"}); sp.rows = (res && res.rows) || []; }
+    catch(e){ pg.innerHTML = "<div class='card' style='padding:16px;'>Could not load: "+esc(e.message||e)+"<br><br><button class='btn bg' data-a='report-back'>← Back</button></div>"; return; }
+  }
+  var r1 = spMonthRange(sp.ym), py = new Date(r1[0]); py.setMonth(py.getMonth()-1);
+  var prevYm = py.getFullYear()+"-"+String(py.getMonth()+1).padStart(2,"0"), r0 = spMonthRange(prevYm);
+  var cur = spAggregate(sp.rows, r1[0], r1[1]), prev = spAggregate(sp.rows, r0[0], r0[1]);
+  var prevBy = {}; prev.forEach(function(g){ prevBy[g.name] = g; });
+  var priced = cur.filter(function(g){ return g.up>0; }).sort(function(a,b){ return b.spend-a.spend; });
+  var unpriced = cur.filter(function(g){ return !(g.up>0); }).sort(function(a,b){ return b.units-a.units; });
+  var tot = priced.reduce(function(a,g){ return a+g.spend; }, 0), units = cur.reduce(function(a,g){ return a+g.units; }, 0);
+  var ptot = prev.filter(function(g){ return g.up>0; }).reduce(function(a,g){ return a+g.spend; }, 0), punits = prev.reduce(function(a,g){ return a+g.units; }, 0);
+  var showD = sp.show!=="qty", showQ = sp.show!=="usd";
+  function delta(c, p, money){ if(!p) return "<span style='color:#64748b;'>new</span>"; var d = c-p; if(Math.abs(d)<0.005) return "<span style='color:#64748b;'>same</span>"; var up = d>0; return "<span style='color:"+(up?"#ef4444":"#22c55e")+";'>"+(up?"▲ ":"▼ ")+(money?spMoney(Math.abs(d)):Math.abs(d))+"</span>"; }
+  var monthLabel = new Date(r1[0]).toLocaleDateString("en-US",{month:"long",year:"numeric"});
+  var head = "<div style='display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;'><button class='btn bg' data-a='report-back'>← Back</button><button class='btn bg' data-a='report-print' data-v='spend-monthly'>🖨 Print</button><button class='btn bg' data-a='report-csv' data-v='spend-monthly'>📥 CSV</button></div>"
+    +"<h2 style='font-size:18px;font-weight:700;margin-bottom:4px;'>Spend by Month</h2>"
+    +"<div style='font-size:12px;color:#64748b;margin-bottom:12px;'>Stock received, from inventory changes with the reason \"Restock Received\", priced at each product's current price.</div>"
+    +"<div class='card' style='padding:10px;margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;'>"
+    +"<div><div style='font-size:11px;color:#64748b;margin-bottom:4px;'>Month</div><input type='month' class='inp' value='"+sp.ym+"' style='font-size:13px;' onchange='S._sp.ym=this.value;runSpendReport();'></div>"
+    +"<div><div style='font-size:11px;color:#64748b;margin-bottom:4px;'>Show</div><select class='inp' style='font-size:13px;' onchange='S._sp.show=this.value;runSpendReport();'>"
+    +[["both","Spend and quantity"],["usd","Spend only"],["qty","Quantity only"]].map(function(o){ return "<option value='"+o[0]+"'"+(sp.show===o[0]?" selected":"")+">"+o[1]+"</option>"; }).join("")+"</select></div></div>";
+  var summary = "<div class='card' style='padding:14px;margin-bottom:12px;'><div style='font-size:12px;color:#64748b;'>"+esc(monthLabel)+"</div>"
+    +(showD?"<div style='font-size:26px;font-weight:800;color:#f59e0b;'>"+spMoney(tot)+"</div><div style='font-size:12px;margin-bottom:6px;'>vs "+esc(new Date(r0[0]).toLocaleDateString("en-US",{month:"long"}))+" "+spMoney(ptot)+" &nbsp; "+delta(tot,ptot,true)+"</div>":"")
+    +(showQ?"<div style='font-size:"+(showD?"14":"26")+"px;font-weight:"+(showD?"600":"800")+";'>"+units.toLocaleString("en-US")+" units received in "+cur.length+" products</div><div style='font-size:12px;'>vs "+punits.toLocaleString("en-US")+" last month &nbsp; "+delta(units,punits,false)+"</div>":"")
+    +"</div>";
+  function rowHtml(g){
+    var pg2 = prevBy[g.name];
+    var ent = g.entries.slice().sort(function(a,b){ return b.t-a.t; }).map(function(e){ return "<div style='font-size:11px;color:#94a3b8;padding:2px 0;'>"+fd(new Date(e.t).toISOString())+" &bull; +"+e.qty+" "+esc(g.unit)+(e.by?" &bull; "+esc(e.by):"")+(e.before!==null?" ("+e.before+" → "+e.after+")":"")+"</div>"; }).join("");
+    return "<details style='border-top:1px solid #1e3a5f;padding:8px 0;'><summary style='cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none;'>"
+      +"<div style='flex:1;'><div style='font-size:13px;font-weight:600;'>"+esc(g.name)+"</div><div style='font-size:11px;color:#64748b;'>"+(g.up>0?spMoney(g.up)+" each":"no price on file")+(g.cat?" &bull; "+esc(g.cat):"")+"</div></div>"
+      +(showQ?"<div style='text-align:right;min-width:70px;'><div style='font-weight:700;font-size:13px;'>"+g.units+"</div><div style='font-size:10px;color:#64748b;'>"+esc(g.unit)+" "+(pg2?delta(g.units,pg2.units,false):"")+"</div></div>":"")
+      +(showD?"<div style='text-align:right;min-width:84px;'><div style='font-weight:700;font-size:13px;color:#f59e0b;'>"+(g.up>0?spMoney(g.spend):"—")+"</div><div style='font-size:10px;'>"+(g.up>0?delta(g.spend,pg2?pg2.spend:0,true):"")+"</div></div>":"")
+      +"</summary><div style='padding:6px 0 0 8px;'>"+ent+"</div></details>";
+  }
+  var body = (cur.length===0)
+    ? "<div class='card' style='padding:24px;text-align:center;color:#64748b;'>No \"Restock Received\" entries for "+esc(monthLabel)+".</div>"
+    : "<div class='card' style='padding:10px 14px;'>"+(showD?priced:cur).map(rowHtml).join("")+"</div>"
+      +((showD && unpriced.length)?"<div class='card' style='padding:10px 14px;margin-top:12px;'><div style='font-weight:700;font-size:13px;margin-bottom:4px;'>No price on file (not in the total)</div>"+unpriced.map(rowHtml).join("")+"</div>":"");
+  var cats = {}; if(showD) priced.forEach(function(g){ var c = g.cat||"Other"; cats[c] = (cats[c]||0)+g.spend; });
+  var catHtml = (showD && priced.length) ? "<div class='card' style='padding:12px 14px;margin-top:12px;'><div style='font-weight:700;font-size:13px;margin-bottom:6px;'>By category</div>"
+    +Object.keys(cats).sort(function(a,b){ return cats[b]-cats[a]; }).map(function(c){ var pc = tot?Math.round(100*cats[c]/tot):0; return "<div style='display:flex;justify-content:space-between;font-size:13px;padding:3px 0;'><span>"+esc(c)+"</span><span>"+spMoney(cats[c])+" <span style='color:#64748b;'>("+pc+"%)</span></span></div>"; }).join("")+"</div>" : "";
+  pg.innerHTML = head+summary+body+catHtml+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each entry. Only increases logged as \"Restock Received\" count. Prices are today's prices.</div>";
+  S._spView = {ym:sp.ym, cur:cur};
+}
+
 // ─── Report Runner ───────────────────────────────────────────────────────────
 function exportReportCSV(type){
   var rows = [];
   var filename = type+".csv";
-  if(type==="low-stock"){
+  if(type==="spend-monthly"){
+    var sv = S._spView || {cur:[]};
+    rows.push(["Product","Category","Units Received","Unit","Price Each","Spend"]);
+    sv.cur.slice().sort(function(a,b){ return b.spend-a.spend; }).forEach(function(g){ rows.push([g.name,g.cat,g.units,g.unit,g.up>0?g.up.toFixed(2):"",g.up>0?g.spend.toFixed(2):""]); });
+    filename = "spend_"+(sv.ym||"month")+".csv";
+  } else if(type==="low-stock"){
     rows.push(["Product","Category","Current Qty","Unit","Minimum","Value"]);
     applyProductFilters(S.products||[]).filter(function(p){return isLowStock(p);}).forEach(function(p){
       var up=p.trackAs==="individual"?(p.price||0)/(p.unitsPerCase||1):(p.price||0);
@@ -10494,6 +10582,7 @@ function exportReportCSV(type){
 async function runReport(type){
   var pg = document.getElementById("pg-reports");
   if(!pg) return;
+  if(type==="spend-monthly"){ runSpendReport(true); return; }
   var _rtype = type;
   var backBtn = "<div style='display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap;'>"
     +"<button class='btn bg' data-a='report-back'>← Back</button>"
@@ -12543,6 +12632,7 @@ function renderReports(){
     +"<button class='btn bg' data-a='report-run' data-v='product-usage' style='width:100%;padding:10px;margin-bottom:8px;text-align:left;'>📦 Product Usage by Tech</button>"
     +"<button class='btn bg' data-a='report-run' data-v='adjustments' style='width:100%;padding:10px;margin-bottom:8px;text-align:left;'>📋 Adjustment History</button>"
     +"<button class='btn bg' data-a='report-run' data-v='dead-stock' style='width:100%;padding:10px;margin-bottom:8px;text-align:left;'>💤 Slow Moving Products</button>"
+    +"<button class='btn bg' data-a='report-run' data-v='spend-monthly' style='width:100%;padding:10px;margin-bottom:8px;text-align:left;'>💵 Spend by Month (stock received)</button>"
     +"<button class='btn bg' data-a='report-run' data-v='inventory-value' style='width:100%;padding:10px;text-align:left;'>💰 Inventory Valuation</button>"
     +"</div>"
 
