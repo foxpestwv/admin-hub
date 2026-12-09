@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.40";
+const APP_VERSION = "6.16.41";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5367,6 +5367,7 @@ async function gs(fn, data){
           var row = [iso, nm, doc.unit||"", before, after, chg, who, why];
           row.date = iso; row.productName = nm; row.product = nm; row.productId = doc.productId||""; row.unit = doc.unit||"";
           row.oldQty = before; row.newQty = after; row.change = chg; row.by = who; row.manager = who; row.reason = why;
+          try { var rw = Object.assign({}, doc); delete rw._t; row.raw = JSON.stringify(rw, null, 1); } catch(x){ row.raw = ""; }
           return row;
         });
         return {log: logRows};
@@ -10911,7 +10912,10 @@ async function runReport(type){
       +"<div style='grid-column:1/3;'><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Product contains</div>"
       +"<input class='inp' style='font-size:13px;' placeholder='Type part of a product name, then press Enter' value='"+esc(S.reportFilters.productQ||"")+"' onchange='S.reportFilters.productQ=this.value.trim();runAdj();'></div>"
       +"</div>";
-    pg.innerHTML = backBtn+"<h2 style='font-size:18px;font-weight:700;margin-bottom:12px;'>Adjustment History</h2>"+adjFilterBar
+    var dupSeen = {}, dupN = 0;
+    filteredAdj.forEach(function(a){ var k = [String(a.date).slice(0,10), a.productName||a.product, a.oldQty, a.newQty, a.change, a.by||a.manager, a.reason].join("|"); if(dupSeen[k]) dupN++; else dupSeen[k] = 1; });
+    var dupNote = dupN>0 ? "<div class='card' style='padding:8px 12px;margin-bottom:10px;font-size:12px;color:#f59e0b;'>"+dupN+" of these "+filteredAdj.length+" entries repeat another entry exactly (same day, product, quantities, person and reason). Tap any entry to see its stored details.</div>" : "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>Tap any entry to see its stored details.</div>";
+    pg.innerHTML = backBtn+"<h2 style='font-size:18px;font-weight:700;margin-bottom:12px;'>Adjustment History</h2>"+adjFilterBar+dupNote
       +(filteredAdj.length===0?"<div style='text-align:center;color:#64748b;padding:30px;'>No adjustments found for selected filters.</div>"
       :filteredAdj.sort(function(a,b){
         var rf5=S.reportFilters||{};
@@ -10921,12 +10925,13 @@ async function runReport(type){
       }).slice(0,(S._adjLimit||50)).map(function(a){
         var change = a.change||((a.newQty||0)-(a.oldQty||0));
         var color = change>0?"#22c55e":change<0?"#ef4444":"#64748b";
-        return "<div class='card' style='margin-bottom:8px;padding:12px;'>"
+        return "<div class='card' style='margin-bottom:8px;padding:12px;cursor:pointer;' onclick=\"var n=this.querySelector('.adj-raw'); if(n) n.style.display = n.style.display==='none' ? 'block' : 'none';\">"
           +"<div style='display:flex;justify-content:space-between;margin-bottom:4px;'>"
           +"<div style='font-weight:600;font-size:13px;'>"+esc(a.productName||a.product||"")+"</div>"
           +"<div style='font-size:16px;font-weight:700;color:"+color+";'>"+(change>0?"+":"")+change+"</div>"
           +"</div>"
           +"<div style='font-size:11px;color:#64748b;'>"+fd(a.date)+" · "+esc(a.by||a.manager||"")+" · "+esc(a.reason||"")+"</div>"
+          +"<pre class='adj-raw' style='display:none;margin-top:8px;padding:8px;background:#0a1628;border-radius:6px;font-size:10px;color:#94a3b8;white-space:pre-wrap;word-break:break-all;'>"+esc(a.raw||"")+"</pre>"
           +"</div>";
       }).join("")
       +(filteredAdj.length>(S._adjLimit||50) ? "<div style='text-align:center;margin:10px 0;'><div style='font-size:12px;color:#64748b;margin-bottom:6px;'>Showing "+(S._adjLimit||50)+" of "+filteredAdj.length+"</div><button class='btn bg' onclick='S._adjLimit=(S._adjLimit||50)+100;runAdj();'>Show 100 more</button></div>" : (filteredAdj.length>0 ? "<div style='text-align:center;font-size:12px;color:#64748b;margin:10px 0;'>"+filteredAdj.length+" shown</div>" : "")));
