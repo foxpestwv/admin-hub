@@ -468,7 +468,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.32";
+const APP_VERSION = "6.16.33";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -2360,6 +2360,13 @@ function installDevBridgeFlag(){
         var b = JSON.parse(opts.body);
         if(isDevCopy()){ b.dev = true; if(b.data && typeof b.data==="object") b.data.dev = true; }
         // some calls (order sheet, QA, Ride Along) send their fields at the top level, with no "data" wrapper: the bridge reads those too
+        // the signed-in person's name and email: the bridge puts the name on the email and their address in Reply-To
+        var _u = S && S.currentUser, _nm = (_u && _u.name) || (S && S.managerName) || "";
+        if(_nm){
+          var _sn = _nm + (S.branchName ? " - Fox Pest Control " + S.branchName : " - Fox Pest Control");
+          if(b.data && typeof b.data==="object" && !Array.isArray(b.data)){ if(!b.data.senderName) b.data.senderName = _sn; if(!b.data.replyTo && _u && _u.email) b.data.replyTo = _u.email; }
+          else if(b.data===undefined && b.action){ if(!b.senderName) b.senderName = _sn; if(!b.replyTo && _u && _u.email) b.replyTo = _u.email; }
+        }
         var tgt = (b.data && typeof b.data==="object" && !Array.isArray(b.data)) ? b.data : (b.data===undefined && b.action ? b : null);
         if(tgt){
           var br = tgt.branch || tgt.branchId;
