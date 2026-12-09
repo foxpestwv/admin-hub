@@ -468,7 +468,7 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.29";
+const APP_VERSION = "6.16.32";
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5274,39 +5274,38 @@ async function gs(fn, data){
         rsSnap.docs.forEach(function(d){
           var o = d.data();
           if((o.branch||"willamette")!==rsBranch) return;
-          if(String(o.reason||o.note||"").toLowerCase().indexOf("restock received")!==0) return;
+          var why = String(o.reason||o.note||""), lw = why.toLowerCase();
+          var kind = lw.indexOf("restock received")===0 ? "receive" : lw.indexOf("audit")>=0 ? "audit" : (lw.indexOf("weekly")>=0 || lw.indexOf("count")>=0) ? "count" : lw.indexOf("return")>=0 ? "return" : (lw.indexOf("damage")>=0 || lw.indexOf("loss")>=0) ? "loss" : "other";
           var raw = o.date; var t = Date.parse(raw && raw.toDate ? raw.toDate().toISOString() : raw); if(isNaN(t)) return;
           var b = o.qtyBefore!==undefined ? o.qtyBefore : o.oldQty, a2 = o.qtyAfter!==undefined ? o.qtyAfter : o.newQty;
           var bn = Number(b), an = Number(a2), hasBoth = b!==undefined && b!==null && a2!==undefined && a2!==null && !isNaN(bn) && !isNaN(an);
           var qty = hasBoth ? an-bn : Number(o.change||o.qty||0);
-          rsOut.push({t:t, product:o.productName||o.product||o.name||"", pid:o.productId||"", unit:o.unit||"", before:hasBoth?bn:null, after:hasBoth?an:null, qty:qty, by:o.tech||o.by||o.manager||""});
+          if(!qty) return;
+          rsOut.push({t:t, kind:kind, reason:why, product:o.productName||o.product||o.name||"", pid:o.productId||"", unit:o.unit||"", before:hasBoth?bn:null, after:hasBoth?an:null, qty:qty, by:o.tech||o.by||o.manager||""});
         });
         return {rows: rsOut};
       }
       case "getAdjustmentLog": {
         await initFirebase();
-        var logSnap;
-        try { logSnap = await _db.collection("adjustmentLog").orderBy("date","desc").limit(3000).get(); }
-        catch(eLim){ logSnap = await _db.collection("adjustmentLog").get(); }
+        // read it all: older entries keep their dates in other text formats, so the database cannot sort them (it would hand back the oldest ones as "newest")
+        var logSnap = await _db.collection("adjustmentLog").get();
         var logDocs = logSnap.docs.map(function(d){ return d.data(); });
         var logBranch = (data&&data.branch)||S.branch;
         if(logBranch && logBranch!=="all") logDocs = logDocs.filter(function(o){ return (o.branch||"willamette")===logBranch; });
-        // Sort by date descending in memory
-        logDocs.sort(function(a,b){ return (b.date||"").localeCompare(a.date||""); });
-        if(logDocs.length > 500) logDocs = logDocs.slice(0,500);
-        // Convert Firebase doc format to array format analytics expects
-        // [date, product, unit, qty_before, qty_after, change, tech, reason]
+        logDocs.forEach(function(o){ var r = o.date; var t = Date.parse(r && r.toDate ? r.toDate().toISOString() : r); o._t = isNaN(t) ? 0 : t; });
+        logDocs.sort(function(a,b){ return b._t - a._t; });
+        if(logDocs.length > 4000) logDocs = logDocs.slice(0,4000);
+        // Each row is an array (what Analytics reads: [date, product, unit, before, after, change, tech, reason]) that also carries named fields (what the Reports read)
         var logRows = logDocs.map(function(doc){
-          return [
-            doc.date||"",
-            doc.productName||doc.product||doc.name||"",
-            doc.unit||"",
-            doc.qtyBefore!==undefined?doc.qtyBefore:(doc.oldQty||0),
-            doc.qtyAfter!==undefined?doc.qtyAfter:(doc.newQty||0),
-            doc.change||doc.qty||0,
-            doc.tech||doc.by||"",
-            doc.reason||doc.note||""
-          ];
+          var before = doc.qtyBefore!==undefined ? doc.qtyBefore : (doc.oldQty||0);
+          var after = doc.qtyAfter!==undefined ? doc.qtyAfter : (doc.newQty||0);
+          var chg = doc.change!==undefined ? doc.change : (doc.qty!==undefined ? doc.qty : (Number(after)||0)-(Number(before)||0));
+          var iso = doc._t ? new Date(doc._t).toISOString() : (doc.date||"");
+          var nm = doc.productName||doc.product||doc.name||"", who = doc.tech||doc.by||doc.manager||"", why = doc.reason||doc.note||"";
+          var row = [iso, nm, doc.unit||"", before, after, chg, who, why];
+          row.date = iso; row.productName = nm; row.product = nm; row.productId = doc.productId||""; row.unit = doc.unit||"";
+          row.oldQty = before; row.newQty = after; row.change = chg; row.by = who; row.manager = who; row.reason = why;
+          return row;
         });
         return {log: logRows};
       }
@@ -10441,20 +10440,40 @@ function updateCartBadge(){
   }
 }
 
-// ── Spend by Month: stock received (inventory adjustments with the reason "Restock Received") priced at each product's price ──
+// ── Spend by Month: stock received (inventory changes with the reason "Restock Received") priced at each product's price,
+//    less later reductions that undo it (audit corrections always; weekly-count / return reductions only when switched on) ──
 function spMoney(n){ return "$"+(Number(n)||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2}); }
 function spUnitPrice(p){ return p ? (p.trackAs==="individual" ? (Number(p.price)||0)/(Number(p.unitsPerCase)||1) : (Number(p.price)||0)) : 0; }
 function spMonthRange(ym){ var a = String(ym||"").split("-"), y = parseInt(a[0],10), m = parseInt(a[1],10); return [new Date(y, m-1, 1).getTime(), new Date(y, m, 1).getTime()]; }
-function spAggregate(rows, from, to){
+// Walk each product's log oldest to newest. Every receive becomes a "lot"; an offsetting reduction cancels the most recent open lots first.
+function spLedger(rows, countOff, retOff){
   var by = {};
-  rows.forEach(function(r){
-    if(r.t<from || r.t>=to || !(r.qty>0)) return;
+  rows.slice().sort(function(a,b){ return a.t-b.t; }).forEach(function(r){
     var k = r.pid || r.product, g = by[k];
-    if(!g){ var p = (S.products||[]).find(function(x){ return (r.pid && x.id===r.pid) || x.name===r.product; }); g = by[k] = {name:r.product, unit:r.unit||(p&&p.unit)||"", cat:(p&&p.category)||"", up:spUnitPrice(p), units:0, entries:[]}; }
-    g.units += r.qty; g.entries.push(r);
+    if(!g){
+      var p = (S.products||[]).find(function(x){ return (r.pid && x.id===r.pid) || x.name===r.product; });
+      g = by[k] = {name:r.product, unit:r.unit||(p&&p.unit)||"", cat:(p&&p.category)||"", up:spUnitPrice(p), lots:[]};
+    }
+    if(r.kind==="receive" && r.qty>0){ g.lots.push({t:r.t, by:r.by, before:r.before, after:r.after, units:r.qty, rem:r.qty, offs:[], drops:0}); return; }
+    if(!(r.qty<0)) return;
+    var amt = -r.qty, offsets = r.kind==="audit" || (r.kind==="count" && countOff) || (r.kind==="return" && retOff);
+    if(offsets){
+      for(var i=g.lots.length-1; i>=0 && amt>0; i--){ var l = g.lots[i]; if(l.rem>0){ var take = Math.min(l.rem, amt); l.rem -= take; amt -= take; l.offs.push({t:r.t, units:take, reason:r.reason, by:r.by}); } }
+    } else if(r.kind==="count"){
+      g.lots.forEach(function(l){ if(l.rem>0 && r.t>=l.t && r.t-l.t<=45*86400000) l.drops += -r.qty; });   // a big drop soon after a receive is worth a look
+    }
   });
-  var list = Object.keys(by).map(function(k){ var g = by[k]; g.spend = g.units*g.up; return g; });
-  return list;
+  return by;
+}
+function spPeriod(ledger, from, to){
+  var out = [];
+  Object.keys(ledger).forEach(function(k){
+    var g = ledger[k], lots = g.lots.filter(function(l){ return l.t>=from && l.t<to; });
+    if(!lots.length) return;
+    var units = lots.reduce(function(a,l){ return a+l.units; }, 0), net = lots.reduce(function(a,l){ return a+l.rem; }, 0);
+    out.push({name:g.name, unit:g.unit, cat:g.cat, up:g.up, units:units, net:net, spend:net*g.up, gross:units*g.up, lots:lots});
+  });
+  return out;
 }
 async function runSpendReport(reload){
   var pg = document.getElementById("pg-reports"); if(!pg) return;
@@ -10462,41 +10481,53 @@ async function runSpendReport(reload){
   if(!sp.ym){ var n = new Date(); sp.ym = n.getFullYear()+"-"+String(n.getMonth()+1).padStart(2,"0"); }
   if(!sp.show) sp.show = "both";
   if(reload || !sp.rows){
-    pg.innerHTML = "<div style='text-align:center;padding:40px;color:#64748b;'>Loading stock received...</div>";
+    pg.innerHTML = "<div style='text-align:center;padding:40px;color:#64748b;'>Loading inventory history...</div>";
     try { var res = await gs("getReceivedStockServer", {branch:S.branch||"willamette"}); sp.rows = (res && res.rows) || []; }
     catch(e){ pg.innerHTML = "<div class='card' style='padding:16px;'>Could not load: "+esc(e.message||e)+"<br><br><button class='btn bg' data-a='report-back'>← Back</button></div>"; return; }
   }
+  var ledger = spLedger(sp.rows, !!sp.countOff, !!sp.retOff);
   var r1 = spMonthRange(sp.ym), py = new Date(r1[0]); py.setMonth(py.getMonth()-1);
   var prevYm = py.getFullYear()+"-"+String(py.getMonth()+1).padStart(2,"0"), r0 = spMonthRange(prevYm);
-  var cur = spAggregate(sp.rows, r1[0], r1[1]), prev = spAggregate(sp.rows, r0[0], r0[1]);
+  var cur = spPeriod(ledger, r1[0], r1[1]), prev = spPeriod(ledger, r0[0], r0[1]);
   var prevBy = {}; prev.forEach(function(g){ prevBy[g.name] = g; });
   var priced = cur.filter(function(g){ return g.up>0; }).sort(function(a,b){ return b.spend-a.spend; });
-  var unpriced = cur.filter(function(g){ return !(g.up>0); }).sort(function(a,b){ return b.units-a.units; });
-  var tot = priced.reduce(function(a,g){ return a+g.spend; }, 0), units = cur.reduce(function(a,g){ return a+g.units; }, 0);
-  var ptot = prev.filter(function(g){ return g.up>0; }).reduce(function(a,g){ return a+g.spend; }, 0), punits = prev.reduce(function(a,g){ return a+g.units; }, 0);
+  var unpriced = cur.filter(function(g){ return !(g.up>0); }).sort(function(a,b){ return b.net-a.net; });
+  var tot = priced.reduce(function(a,g){ return a+g.spend; }, 0), gross = priced.reduce(function(a,g){ return a+g.gross; }, 0), units = cur.reduce(function(a,g){ return a+g.net; }, 0);
+  var ptot = prev.filter(function(g){ return g.up>0; }).reduce(function(a,g){ return a+g.spend; }, 0), punits = prev.reduce(function(a,g){ return a+g.net; }, 0);
+  var flagged = [];
+  cur.forEach(function(g){ g.lots.forEach(function(l){ if(l.units>=5 && l.rem>0 && l.drops>=0.5*l.units) flagged.push({g:g, l:l}); }); });
   var showD = sp.show!=="qty", showQ = sp.show!=="usd";
   function delta(c, p, money){ if(!p) return "<span style='color:#64748b;'>new</span>"; var d = c-p; if(Math.abs(d)<0.005) return "<span style='color:#64748b;'>same</span>"; var up = d>0; return "<span style='color:"+(up?"#ef4444":"#22c55e")+";'>"+(up?"▲ ":"▼ ")+(money?spMoney(Math.abs(d)):Math.abs(d))+"</span>"; }
   var monthLabel = new Date(r1[0]).toLocaleDateString("en-US",{month:"long",year:"numeric"});
   var head = "<div style='display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;'><button class='btn bg' data-a='report-back'>← Back</button><button class='btn bg' data-a='report-print' data-v='spend-monthly'>🖨 Print</button><button class='btn bg' data-a='report-csv' data-v='spend-monthly'>📥 CSV</button></div>"
     +"<h2 style='font-size:18px;font-weight:700;margin-bottom:4px;'>Spend by Month</h2>"
-    +"<div style='font-size:12px;color:#64748b;margin-bottom:12px;'>Stock received, from inventory changes with the reason \"Restock Received\", priced at each product's current price.</div>"
+    +"<div style='font-size:12px;color:#64748b;margin-bottom:12px;'>Stock received (\"Restock Received\"), priced at each product's current price, less later audit corrections that reduced it again.</div>"
     +"<div class='card' style='padding:10px;margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;'>"
     +"<div><div style='font-size:11px;color:#64748b;margin-bottom:4px;'>Month</div><input type='month' class='inp' value='"+sp.ym+"' style='font-size:13px;' onchange='S._sp.ym=this.value;runSpendReport();'></div>"
     +"<div><div style='font-size:11px;color:#64748b;margin-bottom:4px;'>Show</div><select class='inp' style='font-size:13px;' onchange='S._sp.show=this.value;runSpendReport();'>"
-    +[["both","Spend and quantity"],["usd","Spend only"],["qty","Quantity only"]].map(function(o){ return "<option value='"+o[0]+"'"+(sp.show===o[0]?" selected":"")+">"+o[1]+"</option>"; }).join("")+"</select></div></div>";
-  var summary = "<div class='card' style='padding:14px;margin-bottom:12px;'><div style='font-size:12px;color:#64748b;'>"+esc(monthLabel)+"</div>"
-    +(showD?"<div style='font-size:26px;font-weight:800;color:#f59e0b;'>"+spMoney(tot)+"</div><div style='font-size:12px;margin-bottom:6px;'>vs "+esc(new Date(r0[0]).toLocaleDateString("en-US",{month:"long"}))+" "+spMoney(ptot)+" &nbsp; "+delta(tot,ptot,true)+"</div>":"")
-    +(showQ?"<div style='font-size:"+(showD?"14":"26")+"px;font-weight:"+(showD?"600":"800")+";'>"+units.toLocaleString("en-US")+" units received in "+cur.length+" products</div><div style='font-size:12px;'>vs "+punits.toLocaleString("en-US")+" last month &nbsp; "+delta(units,punits,false)+"</div>":"")
+    +[["both","Spend and quantity"],["usd","Spend only"],["qty","Quantity only"]].map(function(o){ return "<option value='"+o[0]+"'"+(sp.show===o[0]?" selected":"")+">"+o[1]+"</option>"; }).join("")+"</select></div>"
+    +"<label style='grid-column:1/3;font-size:12px;display:flex;gap:8px;align-items:center;'><input type='checkbox' "+(sp.countOff?"checked":"")+" onchange='S._sp.countOff=this.checked;runSpendReport();'> Weekly count reductions also offset receives</label>"
+    +"<label style='grid-column:1/3;font-size:12px;display:flex;gap:8px;align-items:center;'><input type='checkbox' "+(sp.retOff?"checked":"")+" onchange='S._sp.retOff=this.checked;runSpendReport();'> Returns also offset receives</label>"
     +"</div>";
-  function rowHtml(g){
-    var pg2 = prevBy[g.name];
-    var ent = g.entries.slice().sort(function(a,b){ return b.t-a.t; }).map(function(e){ return "<div style='font-size:11px;color:#94a3b8;padding:2px 0;'>"+fd(new Date(e.t).toISOString())+" &bull; +"+e.qty+" "+esc(g.unit)+(e.by?" &bull; "+esc(e.by):"")+(e.before!==null?" ("+e.before+" → "+e.after+")":"")+"</div>"; }).join("");
-    return "<details style='border-top:1px solid #1e3a5f;padding:8px 0;'><summary style='cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none;'>"
-      +"<div style='flex:1;'><div style='font-size:13px;font-weight:600;'>"+esc(g.name)+"</div><div style='font-size:11px;color:#64748b;'>"+(g.up>0?spMoney(g.up)+" each":"no price on file")+(g.cat?" &bull; "+esc(g.cat):"")+"</div></div>"
-      +(showQ?"<div style='text-align:right;min-width:70px;'><div style='font-weight:700;font-size:13px;'>"+g.units+"</div><div style='font-size:10px;color:#64748b;'>"+esc(g.unit)+" "+(pg2?delta(g.units,pg2.units,false):"")+"</div></div>":"")
-      +(showD?"<div style='text-align:right;min-width:84px;'><div style='font-weight:700;font-size:13px;color:#f59e0b;'>"+(g.up>0?spMoney(g.spend):"—")+"</div><div style='font-size:10px;'>"+(g.up>0?delta(g.spend,pg2?pg2.spend:0,true):"")+"</div></div>":"")
-      +"</summary><div style='padding:6px 0 0 8px;'>"+ent+"</div></details>";
+  var summary = "<div class='card' style='padding:14px;margin-bottom:12px;'><div style='font-size:12px;color:#64748b;'>"+esc(monthLabel)+" &bull; net of audit corrections</div>"
+    +(showD?"<div style='font-size:26px;font-weight:800;color:#f59e0b;'>"+spMoney(tot)+"</div><div style='font-size:12px;'>vs "+esc(new Date(r0[0]).toLocaleDateString("en-US",{month:"long"}))+" "+spMoney(ptot)+" &nbsp; "+delta(tot,ptot,true)+"</div>"
+      +"<div style='font-size:12px;color:#94a3b8;margin:4px 0 6px;'>Received "+spMoney(gross)+(gross-tot>0.005?" &minus; offset "+spMoney(gross-tot):"")+"</div>":"")
+    +(showQ?"<div style='font-size:"+(showD?"14":"26")+"px;font-weight:"+(showD?"600":"800")+";'>"+units.toLocaleString("en-US")+" units net in "+cur.length+" products</div><div style='font-size:12px;'>vs "+punits.toLocaleString("en-US")+" last month &nbsp; "+delta(units,punits,false)+"</div>":"")
+    +"</div>";
+  function lotHtml(l, g){
+    var s1 = "<div style='font-size:11px;color:#94a3b8;padding:2px 0;'>"+fd(new Date(l.t).toISOString())+" &bull; +"+l.units+" "+esc(g.unit)+(l.by?" &bull; "+esc(l.by):"")+(l.before!==null&&l.before!==undefined?" ("+l.before+" → "+l.after+")":"")+"</div>";
+    return s1+l.offs.map(function(o){ return "<div style='font-size:11px;color:#22c55e;padding:0 0 2px 14px;'>&minus;"+o.units+" "+esc(o.reason||"correction")+" on "+fd(new Date(o.t).toISOString())+(o.by?" ("+esc(o.by)+")":"")+"</div>"; }).join("");
   }
+  function rowHtml(g){
+    var pg2 = prevBy[g.name], off = g.units-g.net;
+    return "<details style='border-top:1px solid #1e3a5f;padding:8px 0;'><summary style='cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none;'>"
+      +"<div style='flex:1;'><div style='font-size:13px;font-weight:600;'>"+esc(g.name)+"</div><div style='font-size:11px;color:#64748b;'>"+(g.up>0?spMoney(g.up)+" each":"no price on file")+(g.cat?" &bull; "+esc(g.cat):"")+(off>0?" &bull; <span style='color:#22c55e;'>received "+g.units+", offset "+off+"</span>":"")+"</div></div>"
+      +(showQ?"<div style='text-align:right;min-width:70px;'><div style='font-weight:700;font-size:13px;'>"+g.net+"</div><div style='font-size:10px;color:#64748b;'>"+esc(g.unit)+" "+(pg2?delta(g.net,pg2.net,false):"")+"</div></div>":"")
+      +(showD?"<div style='text-align:right;min-width:84px;'><div style='font-weight:700;font-size:13px;color:#f59e0b;'>"+(g.up>0?spMoney(g.spend):"—")+"</div><div style='font-size:10px;'>"+(g.up>0?delta(g.spend,pg2?pg2.spend:0,true):"")+"</div></div>":"")
+      +"</summary><div style='padding:6px 0 0 8px;'>"+g.lots.slice().sort(function(a,b){ return b.t-a.t; }).map(function(l){ return lotHtml(l,g); }).join("")+"</div></details>";
+  }
+  var flagHtml = flagged.length ? "<div class='card' style='padding:10px 14px;margin-bottom:12px;border:1px solid #f59e0b66;'><div style='font-weight:700;font-size:13px;color:#f59e0b;margin-bottom:4px;'>Needs a look</div><div style='font-size:11px;color:#94a3b8;margin-bottom:6px;'>A big receive followed within 45 days by a large weekly-count drop that was not counted as a correction. These may be mistakes still included in the total.</div>"
+    +flagged.map(function(f){ return "<div style='font-size:12px;padding:3px 0;'>"+esc(f.g.name)+" &mdash; +"+f.l.units+" on "+fd(new Date(f.l.t).toISOString())+", then dropped "+f.l.drops+(f.g.up>0?" ("+spMoney(f.l.units*f.g.up)+")":"")+"</div>"; }).join("")+"</div>" : "";
   var body = (cur.length===0)
     ? "<div class='card' style='padding:24px;text-align:center;color:#64748b;'>No \"Restock Received\" entries for "+esc(monthLabel)+".</div>"
     : "<div class='card' style='padding:10px 14px;'>"+(showD?priced:cur).map(rowHtml).join("")+"</div>"
@@ -10504,7 +10535,7 @@ async function runSpendReport(reload){
   var cats = {}; if(showD) priced.forEach(function(g){ var c = g.cat||"Other"; cats[c] = (cats[c]||0)+g.spend; });
   var catHtml = (showD && priced.length) ? "<div class='card' style='padding:12px 14px;margin-top:12px;'><div style='font-weight:700;font-size:13px;margin-bottom:6px;'>By category</div>"
     +Object.keys(cats).sort(function(a,b){ return cats[b]-cats[a]; }).map(function(c){ var pc = tot?Math.round(100*cats[c]/tot):0; return "<div style='display:flex;justify-content:space-between;font-size:13px;padding:3px 0;'><span>"+esc(c)+"</span><span>"+spMoney(cats[c])+" <span style='color:#64748b;'>("+pc+"%)</span></span></div>"; }).join("")+"</div>" : "";
-  pg.innerHTML = head+summary+body+catHtml+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each entry. Only increases logged as \"Restock Received\" count. Prices are today's prices.</div>";
+  pg.innerHTML = head+summary+(showD?flagHtml:"")+body+catHtml+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each receive and the corrections that offset it. Offsets always cancel the most recent receives first. Prices are today's prices.</div>";
   S._spView = {ym:sp.ym, cur:cur};
 }
 
@@ -10514,8 +10545,8 @@ function exportReportCSV(type){
   var filename = type+".csv";
   if(type==="spend-monthly"){
     var sv = S._spView || {cur:[]};
-    rows.push(["Product","Category","Units Received","Unit","Price Each","Spend"]);
-    sv.cur.slice().sort(function(a,b){ return b.spend-a.spend; }).forEach(function(g){ rows.push([g.name,g.cat,g.units,g.unit,g.up>0?g.up.toFixed(2):"",g.up>0?g.spend.toFixed(2):""]); });
+    rows.push(["Product","Category","Units Received","Offset Units","Net Units","Unit","Price Each","Gross Spend","Net Spend"]);
+    sv.cur.slice().sort(function(a,b){ return b.spend-a.spend; }).forEach(function(g){ rows.push([g.name,g.cat,g.units,g.units-g.net,g.net,g.unit,g.up>0?g.up.toFixed(2):"",g.up>0?g.gross.toFixed(2):"",g.up>0?g.spend.toFixed(2):""]); });
     filename = "spend_"+(sv.ym||"month")+".csv";
   } else if(type==="low-stock"){
     rows.push(["Product","Category","Current Qty","Unit","Minimum","Value"]);
@@ -10760,6 +10791,7 @@ async function runReport(type){
     var rf4 = S.reportFilters||{};
     var filteredAdj = applyDateFilter(adjLog3, "date");
     if(rf4.techFilter&&rf4.techFilter!=="all") filteredAdj=filteredAdj.filter(function(a){ return (a.by||a.manager)===rf4.techFilter; });
+    if(rf4.productQ){ var pq4 = String(rf4.productQ).toLowerCase(); filteredAdj = filteredAdj.filter(function(a){ return String(a.productName||a.product||"").toLowerCase().indexOf(pq4)>=0; }); }
     if(rf4.discrepancyType&&rf4.discrepancyType!=="all"){
       filteredAdj=filteredAdj.filter(function(a){
         var ch=a.change||((a.newQty||0)-(a.oldQty||0));
@@ -10790,6 +10822,8 @@ async function runReport(type){
       +[{v:"date",l:"Date"},{v:"name",l:"Product Name"},{v:"qty",l:"Quantity Change"}]
       .map(function(o){ return "<option value='"+o.v+"'"+(S.reportFilters.sortBy===o.v?" selected":"")+">"+o.l+"</option>"; }).join("")
       +"</select></div>"
+      +"<div style='grid-column:1/3;'><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Product contains</div>"
+      +"<input class='inp' style='font-size:13px;' placeholder='Type part of a product name, then press Enter' value='"+esc(S.reportFilters.productQ||"")+"' onchange='S.reportFilters.productQ=this.value.trim();runAdj();'></div>"
       +"</div>";
     pg.innerHTML = backBtn+"<h2 style='font-size:18px;font-weight:700;margin-bottom:12px;'>Adjustment History</h2>"+adjFilterBar
       +(filteredAdj.length===0?"<div style='text-align:center;color:#64748b;padding:30px;'>No adjustments found for selected filters.</div>"
