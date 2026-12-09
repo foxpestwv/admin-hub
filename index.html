@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.39";
+const APP_VERSION = "6.16.40";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -5330,20 +5330,22 @@ async function gs(fn, data){
       case "getReceivedStock": {
         await initFirebase();
         var rsSnap = await _db.collection("adjustmentLog").get();     // all of it: older entries keep their dates in other text formats, so the database cannot sort them
-        var rsBranch = (data&&data.branch)||S.branch||"willamette", rsOut = [];
+        var rsBranch = (data&&data.branch)||S.branch||"willamette", rsOut = [], rsMeta = {total:0, noDate:0, noQty:0, recvAll:0};
         rsSnap.docs.forEach(function(d){
           var o = d.data();
           if((o.branch||"willamette")!==rsBranch) return;
+          rsMeta.total++;
           var why = String(o.reason||o.note||""), lw = why.toLowerCase();
+          if(lw.indexOf("restock received")===0) rsMeta.recvAll++;
           var kind = lw.indexOf("restock received")===0 ? "receive" : lw.indexOf("audit")>=0 ? "audit" : (lw.indexOf("weekly")>=0 || lw.indexOf("count")>=0) ? "count" : lw.indexOf("return")>=0 ? "return" : (lw.indexOf("damage")>=0 || lw.indexOf("loss")>=0) ? "loss" : "other";
-          var raw = o.date; var t = Date.parse(raw && raw.toDate ? raw.toDate().toISOString() : raw); if(isNaN(t)) return;
+          var raw = o.date; var t = Date.parse(raw && raw.toDate ? raw.toDate().toISOString() : raw); if(isNaN(t)){ rsMeta.noDate++; return; }
           var b = o.qtyBefore!==undefined ? o.qtyBefore : o.oldQty, a2 = o.qtyAfter!==undefined ? o.qtyAfter : o.newQty;
           var bn = Number(b), an = Number(a2), hasBoth = b!==undefined && b!==null && a2!==undefined && a2!==null && !isNaN(bn) && !isNaN(an);
           var qty = hasBoth ? an-bn : Number(o.change||o.qty||0);
-          if(!qty) return;
+          if(!qty){ rsMeta.noQty++; return; }
           rsOut.push({t:t, kind:kind, reason:why, product:o.productName||o.product||o.name||"", pid:o.productId||"", unit:o.unit||"", before:hasBoth?bn:null, after:hasBoth?an:null, qty:qty, by:o.tech||o.by||o.manager||""});
         });
-        return {rows: rsOut};
+        return {rows: rsOut, meta: rsMeta};
       }
       case "getAdjustmentLog": {
         await initFirebase();
@@ -10552,7 +10554,7 @@ async function runSpendReport(reload){
   if(!sp.show) sp.show = "both";
   if(reload || !sp.rows){
     pg.innerHTML = "<div style='text-align:center;padding:40px;color:#64748b;'>Loading inventory history...</div>";
-    try { var res = await gs("getReceivedStockServer", {branch:S.branch||"willamette"}); sp.rows = (res && res.rows) || []; }
+    try { var res = await gs("getReceivedStockServer", {branch:S.branch||"willamette"}); sp.rows = (res && res.rows) || []; sp.meta = (res && res.meta) || null; }
     catch(e){ pg.innerHTML = "<div class='card' style='padding:16px;'>Could not load: "+esc(e.message||e)+"<br><br><button class='btn bg' data-a='report-back'>← Back</button></div>"; return; }
   }
   var ledger = spLedger(sp.rows, !!sp.countOff, !!sp.retOff);
@@ -10605,7 +10607,18 @@ async function runSpendReport(reload){
   var cats = {}; if(showD) priced.forEach(function(g){ var c = g.cat||"Other"; cats[c] = (cats[c]||0)+g.spend; });
   var catHtml = (showD && priced.length) ? "<div class='card' style='padding:12px 14px;margin-top:12px;'><div style='font-weight:700;font-size:13px;margin-bottom:6px;'>By category</div>"
     +Object.keys(cats).sort(function(a,b){ return cats[b]-cats[a]; }).map(function(c){ var pc = tot?Math.round(100*cats[c]/tot):0; return "<div style='display:flex;justify-content:space-between;font-size:13px;padding:3px 0;'><span>"+esc(c)+"</span><span>"+spMoney(cats[c])+" <span style='color:#64748b;'>("+pc+"%)</span></span></div>"; }).join("")+"</div>" : "";
-  pg.innerHTML = head+summary+(showD?flagHtml:"")+body+catHtml+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each receive and the corrections that offset it. Offsets always cancel the most recent receives first. Prices are today's prices.</div>";
+  // Data check: what the report had to work with, so a quiet month can be told apart from missing history
+  var dc = "";
+  if(sp.meta){
+    var rc = {}, first = null, last = null;
+    sp.rows.forEach(function(r){ if(first===null||r.t<first) first=r.t; if(last===null||r.t>last) last=r.t; if(r.kind==="receive" && r.qty>0){ var d = new Date(r.t), k = d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0"); rc[k] = (rc[k]||0)+1; } });
+    var ks = Object.keys(rc).sort();
+    dc = "<div class='card' style='padding:10px 14px;margin-top:12px;font-size:11px;color:#94a3b8;'><div style='font-weight:700;color:#64748b;margin-bottom:4px;'>Data check</div>"
+      +sp.meta.total+" inventory log entries for this branch"+(first?", from "+esc(fd(new Date(first).toISOString()))+" to "+esc(fd(new Date(last).toISOString())):"")+".<br>"
+      +"\"Restock Received\" entries (with a quantity increase) by month: "+(ks.length ? ks.map(function(k){ return k+": "+rc[k]; }).join(", ") : "none")+".<br>"
+      +"Skipped: "+sp.meta.noDate+" with a date the app cannot read, "+sp.meta.noQty+" with no quantity change.</div>";
+  }
+  pg.innerHTML = head+summary+(showD?flagHtml:"")+body+catHtml+dc+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each receive and the corrections that offset it. Offsets always cancel the most recent receives first. Prices are today's prices.</div>";
   S._spView = {ym:sp.ym, cur:cur};
 }
 
@@ -10905,7 +10918,7 @@ async function runReport(type){
         if(rf5.sortBy==="name") return (a.productName||a.product||"").localeCompare(b.productName||b.product||"");
         if(rf5.sortBy==="qty") return Math.abs((b.change||0)-(b.oldQty||0))-Math.abs((a.change||0)-(a.oldQty||0));
         return new Date(b.date||0)-new Date(a.date||0);
-      }).slice(0,50).map(function(a){
+      }).slice(0,(S._adjLimit||50)).map(function(a){
         var change = a.change||((a.newQty||0)-(a.oldQty||0));
         var color = change>0?"#22c55e":change<0?"#ef4444":"#64748b";
         return "<div class='card' style='margin-bottom:8px;padding:12px;'>"
@@ -10915,7 +10928,8 @@ async function runReport(type){
           +"</div>"
           +"<div style='font-size:11px;color:#64748b;'>"+fd(a.date)+" · "+esc(a.by||a.manager||"")+" · "+esc(a.reason||"")+"</div>"
           +"</div>";
-      }).join(""));
+      }).join("")
+      +(filteredAdj.length>(S._adjLimit||50) ? "<div style='text-align:center;margin:10px 0;'><div style='font-size:12px;color:#64748b;margin-bottom:6px;'>Showing "+(S._adjLimit||50)+" of "+filteredAdj.length+"</div><button class='btn bg' onclick='S._adjLimit=(S._adjLimit||50)+100;runAdj();'>Show 100 more</button></div>" : (filteredAdj.length>0 ? "<div style='text-align:center;font-size:12px;color:#64748b;margin:10px 0;'>"+filteredAdj.length+" shown</div>" : "")));
     // Build weekly adjustment chart
     var weeklyData = {};
     filteredAdj.forEach(function(a){
