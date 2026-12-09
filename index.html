@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.38";
+const APP_VERSION = "6.16.39";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -10862,6 +10862,7 @@ async function runReport(type){
     var filteredAdj = applyDateFilter(adjLog3, "date");
     if(rf4.techFilter&&rf4.techFilter!=="all") filteredAdj=filteredAdj.filter(function(a){ return (a.by||a.manager)===rf4.techFilter; });
     if(rf4.productQ){ var pq4 = String(rf4.productQ).toLowerCase(); filteredAdj = filteredAdj.filter(function(a){ return String(a.productName||a.product||"").toLowerCase().indexOf(pq4)>=0; }); }
+    if(rf4.reasonQ){ var rq4 = String(rf4.reasonQ).toLowerCase(); filteredAdj = filteredAdj.filter(function(a){ return String(a.reason||"").toLowerCase().indexOf(rq4)>=0; }); }
     if(rf4.discrepancyType&&rf4.discrepancyType!=="all"){
       filteredAdj=filteredAdj.filter(function(a){
         var ch=a.change||((a.newQty||0)-(a.oldQty||0));
@@ -10892,6 +10893,8 @@ async function runReport(type){
       +[{v:"date",l:"Date"},{v:"name",l:"Product Name"},{v:"qty",l:"Quantity Change"}]
       .map(function(o){ return "<option value='"+o.v+"'"+(S.reportFilters.sortBy===o.v?" selected":"")+">"+o.l+"</option>"; }).join("")
       +"</select></div>"
+      +"<div style='grid-column:1/3;'><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Reason contains</div>"
+      +"<input class='inp' style='font-size:13px;' placeholder='For example: Restock Received, Audit, Weekly (press Enter)' value='"+esc(S.reportFilters.reasonQ||"")+"' onchange='S.reportFilters.reasonQ=this.value.trim();runAdj();'></div>"
       +"<div style='grid-column:1/3;'><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Product contains</div>"
       +"<input class='inp' style='font-size:13px;' placeholder='Type part of a product name, then press Enter' value='"+esc(S.reportFilters.productQ||"")+"' onchange='S.reportFilters.productQ=this.value.trim();runAdj();'></div>"
       +"</div>";
