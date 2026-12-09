@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.41";
+const APP_VERSION = "6.16.42";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4861,6 +4861,27 @@ function sendEmail(to, subject, body){
 
 // ─── gs() compatibility shim ─────────────────────────────────────────────────
 // Maps old gs() calls to Firebase equivalents
+// Older versions of the app saved some log entries with the fields shifted: the real reason sits in "unit", "reason" holds a number, and "oldQty" is 0.
+// This reads them the way they were meant, and hides exact repeats. It only changes what is shown; nothing stored is touched.
+function adjNormalize_(docs){
+  var seen = {}, out = [], fixed = 0, dupes = 0, reasonRe = /restock|received|audit|weekly|count|damage|loss|return|warehouse|barcode|correction/i;
+  docs.forEach(function(o){
+    var d = Object.assign({}, o);
+    var rs = d.reason, rsNum = rs===undefined || rs===null || rs==="" || (!isNaN(Number(rs)) && String(rs).trim()!=="");
+    if(rsNum && typeof d.unit==="string" && reasonRe.test(d.unit)){
+      d.reason = d.unit; d.unit = "";
+      var nq = Number(d.newQty), ch = Number(d.change);
+      if(!isNaN(nq) && !isNaN(ch) && d.change!==undefined) d.oldQty = nq - ch;
+      d._fixed = true; fixed++;
+    }
+    var rawDate = (d.date && d.date.toDate) ? d.date.toDate().toISOString() : String(d.date||"");
+    var key = [rawDate, d.productName||d.product||d.name||"", d.newQty!==undefined?d.newQty:d.qtyAfter, d.change, d.by||d.tech||d.manager||"", d.reason||d.note||"", d.productId||""].join("|");
+    if(seen[key]){ dupes++; return; }
+    seen[key] = 1; out.push(d);
+  });
+  return {docs: out, fixed: fixed, dupes: dupes};
+}
+
 async function gs(fn, data){
   var action = fn.replace("Server","");
   try {
@@ -5330,10 +5351,10 @@ async function gs(fn, data){
       case "getReceivedStock": {
         await initFirebase();
         var rsSnap = await _db.collection("adjustmentLog").get();     // all of it: older entries keep their dates in other text formats, so the database cannot sort them
-        var rsBranch = (data&&data.branch)||S.branch||"willamette", rsOut = [], rsMeta = {total:0, noDate:0, noQty:0, recvAll:0};
-        rsSnap.docs.forEach(function(d){
-          var o = d.data();
-          if((o.branch||"willamette")!==rsBranch) return;
+        var rsBranch = (data&&data.branch)||S.branch||"willamette", rsOut = [], rsMeta = {total:0, noDate:0, noQty:0, recvAll:0, fixed:0, dupes:0};
+        var rsNorm = adjNormalize_(rsSnap.docs.map(function(d){ return d.data(); }).filter(function(o){ return (o.branch||"willamette")===rsBranch; }));
+        rsMeta.fixed = rsNorm.fixed; rsMeta.dupes = rsNorm.dupes;
+        rsNorm.docs.forEach(function(o){
           rsMeta.total++;
           var why = String(o.reason||o.note||""), lw = why.toLowerCase();
           if(lw.indexOf("restock received")===0) rsMeta.recvAll++;
@@ -5354,6 +5375,7 @@ async function gs(fn, data){
         var logDocs = logSnap.docs.map(function(d){ return d.data(); });
         var logBranch = (data&&data.branch)||S.branch;
         if(logBranch && logBranch!=="all") logDocs = logDocs.filter(function(o){ return (o.branch||"willamette")===logBranch; });
+        var logNorm = adjNormalize_(logDocs); logDocs = logNorm.docs; S._adjMeta = {fixed:logNorm.fixed, dupes:logNorm.dupes};
         logDocs.forEach(function(o){ var r = o.date; var t = Date.parse(r && r.toDate ? r.toDate().toISOString() : r); o._t = isNaN(t) ? 0 : t; });
         logDocs.sort(function(a,b){ return b._t - a._t; });
         if(logDocs.length > 4000) logDocs = logDocs.slice(0,4000);
@@ -10617,7 +10639,8 @@ async function runSpendReport(reload){
     dc = "<div class='card' style='padding:10px 14px;margin-top:12px;font-size:11px;color:#94a3b8;'><div style='font-weight:700;color:#64748b;margin-bottom:4px;'>Data check</div>"
       +sp.meta.total+" inventory log entries for this branch"+(first?", from "+esc(fd(new Date(first).toISOString()))+" to "+esc(fd(new Date(last).toISOString())):"")+".<br>"
       +"\"Restock Received\" entries (with a quantity increase) by month: "+(ks.length ? ks.map(function(k){ return k+": "+rc[k]; }).join(", ") : "none")+".<br>"
-      +"Skipped: "+sp.meta.noDate+" with a date the app cannot read, "+sp.meta.noQty+" with no quantity change.</div>";
+      +"Skipped: "+sp.meta.noDate+" with a date the app cannot read, "+sp.meta.noQty+" with no quantity change.<br>"
+      +"Repaired: "+(sp.meta.fixed||0)+" older entries had their reason put back; "+(sp.meta.dupes||0)+" exact repeats ignored.</div>";
   }
   pg.innerHTML = head+summary+(showD?flagHtml:"")+body+catHtml+dc+"<div style='font-size:11px;color:#64748b;margin:12px 0;'>Tap a product to see each receive and the corrections that offset it. Offsets always cancel the most recent receives first. Prices are today's prices.</div>";
   S._spView = {ym:sp.ym, cur:cur};
@@ -10914,7 +10937,9 @@ async function runReport(type){
       +"</div>";
     var dupSeen = {}, dupN = 0;
     filteredAdj.forEach(function(a){ var k = [String(a.date).slice(0,10), a.productName||a.product, a.oldQty, a.newQty, a.change, a.by||a.manager, a.reason].join("|"); if(dupSeen[k]) dupN++; else dupSeen[k] = 1; });
-    var dupNote = dupN>0 ? "<div class='card' style='padding:8px 12px;margin-bottom:10px;font-size:12px;color:#f59e0b;'>"+dupN+" of these "+filteredAdj.length+" entries repeat another entry exactly (same day, product, quantities, person and reason). Tap any entry to see its stored details.</div>" : "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>Tap any entry to see its stored details.</div>";
+    var am = S._adjMeta || {fixed:0,dupes:0};
+    var repNote = (am.fixed||am.dupes) ? "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>Older entries were read in their corrected form: "+am.fixed+" had their reason put back, and "+am.dupes+" exact repeats are hidden. Nothing stored was changed.</div>" : "";
+    var dupNote = repNote + (dupN>0 ? "<div class='card' style='padding:8px 12px;margin-bottom:10px;font-size:12px;color:#f59e0b;'>"+dupN+" of these "+filteredAdj.length+" entries repeat another entry exactly (same day, product, quantities, person and reason). Tap any entry to see its stored details.</div>" : "<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>Tap any entry to see its stored details.</div>");
     pg.innerHTML = backBtn+"<h2 style='font-size:18px;font-weight:700;margin-bottom:12px;'>Adjustment History</h2>"+adjFilterBar+dupNote
       +(filteredAdj.length===0?"<div style='text-align:center;color:#64748b;padding:30px;'>No adjustments found for selected filters.</div>"
       :filteredAdj.sort(function(a,b){
