@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.44";
+const APP_VERSION = "6.16.45";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -3941,7 +3941,7 @@ async function rsHandleScan(code, qty, meta){
     if(S.tab==="checkout") renderCheckout();
   } else if(rs.kind==="count"){
     if(meta && meta.apply && qty!==undefined && qty!==null){                 // the phone typed the number: save it now, then the next scan
-      scanBeep("ok"); await rsApplyOne(p, Math.max(0, parseInt(qty)||0)); rsRenderList(); rsUpdatePill(); return;
+      scanBeep("ok"); await rsApplyOne(p, Math.max(0, parseInt(qty)||0), meta); rsRenderList(); rsUpdatePill(); return;
     }
     if(meta && meta.ask){                                                  // the phone will ask for the number: send it this product's details
       scanBeep("ok"); rsReport(true, "✓ "+p.name+" - enter the number on your phone", p, {ask:true, mode:rs.mode}); rsRenderList(); return;
@@ -4178,11 +4178,13 @@ function rsRenderList(){
   rsUpdatePill();
 }
 // One product, saved right away (used when the number was typed on the phone): same two writes as Apply counts, with the same reasons
-async function rsApplyOne(p, n){
+async function rsApplyOne(p, n, meta){
   var rs = S._rs; if(!rs) return;
   if(!canManageProducts()){ needManager("change stock counts"); return; }
-  var reason = rs.mode==="add" ? "Restock Received" : "Weekly Inventory Count";
-  var old = Number(p.qty)||0, nq = Math.max(0, rs.mode==="add" ? old+n : n);
+  meta = meta || {};
+  var how = meta.how==="add" || meta.how==="set" ? meta.how : rs.mode;               // the phone says whether the number is a new total or an amount to add
+  var reason = String(meta.reason||"").trim().slice(0,80) || (how==="add" ? "Restock Received" : "Weekly Inventory Count");
+  var old = Number(p.qty)||0, nq = Math.max(0, how==="add" ? old+n : n);
   if(nq===old){ rsReport(true, "✓ "+p.name+" - no change ("+old+")", p); return; }
   try {
     p.qty = nq;
@@ -4356,29 +4358,51 @@ async function rsPhoneBoot(code){
     qi.addEventListener("keydown", function(e){ if(e.key==="Enter") done(true); });
   };
   // counting or receiving: the computer found the product; ask here for the number, then save it and go on to the next code
+  var lastReason = "", lastHow = "";
   var askCount = function(res){
     if(qtyOpen) return; qtyOpen = true;
-    var pr = res.product || {}, recv = res.mode==="add";
+    var pr = res.product || {};
+    var reasons = ["Restock Received","Weekly Inventory Count","Audit Correction","Damage / Loss","Returned to Warehouse","Other"];
+    var reason = lastReason || (res.mode==="add" ? "Restock Received" : "Weekly Inventory Count");
+    var how = lastHow || (res.mode==="add" ? "add" : "set");
     var box = document.createElement("div");
-    box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;";
-    box.innerHTML = "<div style='background:#0f2040;border:2px solid #f59e0b;border-radius:14px;padding:18px;width:100%;max-width:340px;'>"
-      +"<div style='font-weight:800;font-size:16px;margin-bottom:2px;'>"+esc(pr.name||"")+"</div>"
-      +"<div style='font-size:13px;color:#94a3b8;margin-bottom:12px;'>In stock now: <b style='color:#e2e8f0;'>"+esc(pr.qty)+"</b> "+esc(pr.unit||"")+"</div>"
-      +"<div style='font-size:14px;margin-bottom:6px;'>"+(recv?"How many did you receive? (added to what is in stock)":"How many do you count? (replaces what is in stock)")+"</div>"
-      +"<input id='rsp-cq' type='number' inputmode='numeric' min='0' value='"+(recv?"":esc(pr.qty))+"' placeholder='0' style='width:100%;box-sizing:border-box;padding:12px;font-size:26px;text-align:center;border-radius:10px;border:1px solid #1e3a5f;background:#0a1628;color:#e2e8f0;margin-bottom:12px;'>"
-      +"<div style='display:flex;gap:8px;'><button id='rsp-cno' style='flex:1;padding:12px;border-radius:8px;border:1px solid #475569;background:none;color:#94a3b8;font-size:15px;'>Skip</button>"
-      +"<button id='rsp-cok' style='flex:2;padding:12px;border-radius:8px;border:none;background:#f59e0b;color:#0a1628;font-weight:800;font-size:15px;'>"+(recv?"Add to stock":"Save count")+"</button></div></div>";
-    document.body.appendChild(box);
-    var qi = document.getElementById("rsp-cq"); setTimeout(function(){ try{ qi.focus(); qi.select(); }catch(x){} }, 50);
-    var finish = function(save){
-      var raw = String(qi.value).trim(), n = Math.max(0, parseInt(raw,10)||0);
-      if(save && raw==="") return;                                      // type a number first (0 is fine)
-      box.remove(); qtyOpen = false; lastSeenAt = Date.now();
-      if(save) send(res.code, n, {apply:true});
+    box.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto;";
+    var seg = function(id, on, txt){ return "<button id='"+id+"' style='flex:1;padding:10px 4px;border-radius:8px;font-size:13px;font-weight:700;border:1px solid "+(on?"#f59e0b":"#1e3a5f")+";background:"+(on?"#f59e0b":"#0a1628")+";color:"+(on?"#0a1628":"#94a3b8")+";'>"+txt+"</button>"; };
+    var draw = function(){
+      var qv = box.querySelector("#rsp-cq") ? box.querySelector("#rsp-cq").value : null;
+      var ov = box.querySelector("#rsp-co") ? box.querySelector("#rsp-co").value : "";
+      box.innerHTML = "<div style='background:#0f2040;border:2px solid #f59e0b;border-radius:14px;padding:18px;width:100%;max-width:340px;'>"
+        +"<div style='font-weight:800;font-size:16px;margin-bottom:2px;'>"+esc(pr.name||"")+"</div>"
+        +"<div style='font-size:13px;color:#94a3b8;margin-bottom:10px;'>In stock now: <b style='color:#e2e8f0;'>"+esc(pr.qty)+"</b> "+esc(pr.unit||"")+"</div>"
+        +"<div style='font-size:12px;color:#94a3b8;margin-bottom:4px;'>Reason</div>"
+        +"<select id='rsp-cr' style='width:100%;box-sizing:border-box;padding:11px;font-size:15px;border-radius:8px;border:1px solid #1e3a5f;background:#0a1628;color:#e2e8f0;margin-bottom:8px;'>"
+        +reasons.map(function(r){ return "<option value='"+esc(r)+"'"+(r===reason?" selected":"")+">"+esc(r)+"</option>"; }).join("")+"</select>"
+        +(reason==="Other" ? "<input id='rsp-co' type='text' maxlength='60' placeholder='Describe the reason' value='"+esc(ov)+"' style='width:100%;box-sizing:border-box;padding:10px;font-size:14px;border-radius:8px;border:1px solid #1e3a5f;background:#0a1628;color:#e2e8f0;margin-bottom:8px;'>" : "")
+        +"<div style='font-size:12px;color:#94a3b8;margin-bottom:4px;'>The number I type is</div>"
+        +"<div style='display:flex;gap:6px;margin-bottom:8px;'>"+seg("rsp-hs", how==="set", "The new total")+seg("rsp-ha", how==="add", "Amount to add")+"</div>"
+        +"<input id='rsp-cq' type='number' inputmode='numeric' min='0' value='"+(qv!==null ? esc(qv) : (how==="set" ? esc(pr.qty) : ""))+"' placeholder='0' style='width:100%;box-sizing:border-box;padding:12px;font-size:26px;text-align:center;border-radius:10px;border:1px solid #1e3a5f;background:#0a1628;color:#e2e8f0;margin-bottom:12px;'>"
+        +"<div style='display:flex;gap:8px;'><button id='rsp-cno' style='flex:1;padding:12px;border-radius:8px;border:1px solid #475569;background:none;color:#94a3b8;font-size:15px;'>Skip</button>"
+        +"<button id='rsp-cok' style='flex:2;padding:12px;border-radius:8px;border:none;background:#f59e0b;color:#0a1628;font-weight:800;font-size:15px;'>Save</button></div></div>";
+      var qi = box.querySelector("#rsp-cq");
+      box.querySelector("#rsp-cr").onchange = function(){ reason = this.value; if(reason==="Restock Received") how = "add"; else if(how==="add") how = "set"; draw2(true); };
+      box.querySelector("#rsp-hs").onclick = function(){ how = "set"; draw2(true); };
+      box.querySelector("#rsp-ha").onclick = function(){ how = "add"; draw2(true); };
+      box.querySelector("#rsp-cno").onclick = function(){ finish(false); };
+      box.querySelector("#rsp-cok").onclick = function(){ finish(true); };
+      qi.addEventListener("keydown", function(e){ if(e.key==="Enter") finish(true); });
+      return qi;
     };
-    document.getElementById("rsp-cok").onclick = function(){ finish(true); };
-    document.getElementById("rsp-cno").onclick = function(){ finish(false); };
-    qi.addEventListener("keydown", function(e){ if(e.key==="Enter") finish(true); });
+    var draw2 = function(reset){ var qi = box.querySelector("#rsp-cq"); if(reset && qi) qi.value = (how==="set" ? String(pr.qty) : ""); var q = qi ? qi.value : ""; var el = draw(); if(el){ el.value = q; try{ el.focus(); el.select(); }catch(x){} } };
+    var finish = function(save){
+      var qi = box.querySelector("#rsp-cq"), raw = String(qi ? qi.value : "").trim(), n = Math.max(0, parseInt(raw,10)||0);
+      var rr = reason==="Other" ? ((box.querySelector("#rsp-co")||{}).value||"").trim() : reason;
+      if(save && raw==="") return;                                      // type a number first (0 is fine)
+      if(save && reason==="Other" && !rr){ var oi = box.querySelector("#rsp-co"); if(oi) oi.focus(); return; }
+      box.remove(); qtyOpen = false; lastSeenAt = Date.now();
+      if(save){ lastReason = reason; lastHow = how; send(res.code, n, {apply:true, reason:rr, how:how}); }
+    };
+    document.body.appendChild(box);
+    var q0 = draw(); setTimeout(function(){ try{ q0.focus(); q0.select(); }catch(x){} }, 50);
   };
   var sendOrAsk = function(codeText){ if(pkind==="restock" || pkind==="cart" || pkind==="wizard") askQty(codeText); else send(codeText); };
   window._rspSend = send;
