@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.37";
+const APP_VERSION = "6.16.38";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -14184,11 +14184,37 @@ function renderSignManager(pg){
       : "")
     +(signed.length>0
       ? "<div style='font-size:12px;font-weight:600;color:#22c55e;text-transform:uppercase;margin-bottom:8px;margin-top:12px;'>Signed</div>"
-        +signed.map(function(r){ return signCard(r); }).join("")
+        +signedGroupsHtml(signed)
       : "")
     +(reqs.length===0
       ? "<div class='card' style='padding:30px;text-align:center;color:#475569;'><div style='font-size:36px;margin-bottom:12px;'>&#x1F4DD;</div><p>No documents yet.</p><p style='font-size:13px;margin-top:6px;'>Tap Send for Signature to upload a document.</p></div>"
       : "");
+}
+
+// Signed documents grouped by year and month, newest first. The newest month starts open; the rest are folded away.
+function signedGroupsHtml(list){
+  var ST = S._signOpen = S._signOpen || {};
+  var rows = list.map(function(r){ var t = Date.parse(r.signedAt || r.date); return {r:r, t:isNaN(t) ? 0 : t}; }).sort(function(a,b){ return b.t-a.t; });
+  var years = {}, order = [];
+  rows.forEach(function(x){
+    var d = x.t ? new Date(x.t) : null, y = d ? String(d.getFullYear()) : "Older", m = d ? d.getMonth() : -1;
+    if(!years[y]){ years[y] = {months:{}, order:[], n:0}; order.push(y); }
+    var Y = years[y]; Y.n++;
+    if(!Y.months[m]){ Y.months[m] = []; Y.order.push(m); }
+    Y.months[m].push(x.r);
+  });
+  var MN = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+  var firstY = order[0];
+  var tog = function(k){ return " ontoggle=\"(S._signOpen=S._signOpen||{})['"+k+"']=this.open?1:0\""; };
+  return order.map(function(y, yi){
+    var Y = years[y], yk = "y"+y, yOpen = ST[yk]!==undefined ? ST[yk] : (y===firstY ? 1 : 0);
+    return "<details"+(yOpen?" open":"")+tog(yk)+" style='margin-bottom:8px;'><summary style='cursor:pointer;font-size:15px;font-weight:700;padding:8px 0;list-style:none;color:#e2e8f0;'>&#9656; "+y+" <span style='font-size:12px;font-weight:500;color:#64748b;'>("+Y.n+")</span></summary>"
+      +Y.order.map(function(m, mi){
+        var mk = "m"+y+"-"+m, mOpen = ST[mk]!==undefined ? ST[mk] : (y===firstY && mi===0 ? 1 : 0), label = m>=0 ? MN[m] : "Date unknown";
+        return "<details"+(mOpen?" open":"")+tog(mk)+" style='margin:0 0 6px 10px;'><summary style='cursor:pointer;font-size:13px;font-weight:600;padding:6px 0;list-style:none;color:#94a3b8;'>&#9656; "+label+" <span style='font-size:12px;font-weight:500;color:#64748b;'>("+Y.months[m].length+")</span></summary>"
+          +Y.months[m].map(function(r){ return signCard(r); }).join("")+"</details>";
+      }).join("")+"</details>";
+  }).join("");
 }
 
 function signCard(r){
@@ -14798,7 +14824,7 @@ function renderSignTech(pg){
       : "")
     +(signed.length>0
       ? "<div style='font-size:12px;font-weight:600;color:#22c55e;text-transform:uppercase;margin-bottom:8px;margin-top:12px;'>Signed</div>"
-        +signed.map(function(r){ return signCard(r); }).join("")
+        +signedGroupsHtml(signed)
       : "")
     +(pending.length===0&&signed.length===0
       ? "<div class='card' style='padding:30px;text-align:center;color:#475569;'><div style='font-size:36px;margin-bottom:12px;'>&#x2705;</div><p>No documents require your signature.</p></div>"
