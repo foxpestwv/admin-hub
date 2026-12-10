@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.45";
+const APP_VERSION = "6.16.46";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4476,6 +4476,20 @@ function updateHideBtn(){
 
 function runInvValue(){ runReport("inventory-value"); }
 function runLowStock(){ runReport("low-stock"); }
+// Truck Inventory Summary: pick any number of technicians. S.reportFilters.truckTechs holds the ticked names; empty or missing means everyone.
+function tiPicked(){
+  var all = (S.techAccounts||[]).map(function(t){ return t.name; }), sel = S.reportFilters && S.reportFilters.truckTechs;
+  if(!sel || !sel.length) return null;
+  var ok = sel.filter(function(n){ return all.indexOf(n)>=0; });
+  return ok.length<all.length ? ok : null;                              // none ticked gives an empty list (nobody), all ticked gives null (everyone)
+}
+function tiToggle(i, on){
+  var all = (S.techAccounts||[]).map(function(t){ return t.name; }), cur = tiPicked() || all.slice(), n = all[i];
+  var k = cur.indexOf(n); if(on && k<0) cur.push(n); if(!on && k>=0) cur.splice(k,1);
+  S.reportFilters.truckTechs = cur.length===0 ? ["__none__"] : cur;      // everything unticked shows nothing, not everyone
+  S._tiOpen = true; runTruckInv();
+}
+function tiSetAll(on){ S.reportFilters.truckTechs = on ? [] : ["__none__"]; S._tiOpen = true; runTruckInv(); }
 function runTruckInv(){ runReport("truck-inventory"); }
 function runUsage(){ runReport("product-usage"); }
 function runAdj(){ runReport("adjustments"); }
@@ -10751,7 +10765,8 @@ function exportReportCSV(type){
   } else if(type==="truck-inventory"){
     rows.push(["Technician","Truck","Last Count","Days Since","Status","Products"]);
     var tiData5=S.truckInventories||{};
-    (S.techAccounts||[]).forEach(function(t){
+    var pk5 = tiPicked();
+    (S.techAccounts||[]).filter(function(t){ return !pk5 || pk5.indexOf(t.name)>=0; }).forEach(function(t){
       var rec=tiData5[t.name]||{};
       var days=rec.lastSubmit?Math.floor((Date.now()-new Date(rec.lastSubmit).getTime())/(1000*60*60*24)):999;
       var status=!rec.lastSubmit?"Never":days<=7?"Current":days<=14?"Pending":"Overdue";
@@ -10868,15 +10883,18 @@ async function runReport(type){
   if(type==="truck-inventory"){
     var tiData2 = S.truckInventories||{};
     var rf2 = S.reportFilters||{};
-    var techNames2 = (S.techAccounts||[])
-      .filter(function(t){ return rf2.techFilter==="all"||t.name===rf2.techFilter; })
-      .map(function(t){ return t.name; });
-    var techOpts2 = ["all"].concat((S.techAccounts||[]).map(function(t){return t.name;}));
+    var allTechs2 = (S.techAccounts||[]).map(function(t){ return t.name; });
+    var picked2 = tiPicked();                                            // null = everyone, otherwise the ticked technicians
+    var techNames2 = allTechs2.filter(function(n){ return !picked2 || picked2.indexOf(n)>=0; });
+    var tiLabel = !picked2 ? "All technicians" : picked2.length+" of "+allTechs2.length+" technicians";
     var truckFilterBar = "<div class='card' style='padding:10px;margin-bottom:12px;display:grid;grid-template-columns:1fr 1fr;gap:8px;'>"
-      +"<div><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Technician</div>"
-      +"<select class='inp' style='font-size:12px;' onchange='S.reportFilters.techFilter=this.value;runTruckInv();'>"
-      +techOpts2.map(function(t){ return "<option value='"+t+"'"+(S.reportFilters.techFilter===t?" selected":"")+">"+esc(t==="all"?"All Technicians":t)+"</option>"; }).join("")
-      +"</select></div>"
+      +"<div><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Technicians</div>"
+      +"<details"+(S._tiOpen?" open":"")+" ontoggle='S._tiOpen=this.open' style='background:#0a1628;border:1px solid #1e3a5f;border-radius:8px;'>"
+      +"<summary style='cursor:pointer;font-size:12px;padding:8px 10px;list-style:none;'>"+esc(tiLabel)+" &#9662;</summary>"
+      +"<div style='padding:4px 10px 8px;max-height:220px;overflow-y:auto;'>"
+      +"<div style='display:flex;gap:8px;margin-bottom:6px;'><button class='btn bg' style='padding:3px 10px;font-size:11px;' onclick='tiSetAll(true)'>Select all</button><button class='btn bg' style='padding:3px 10px;font-size:11px;' onclick='tiSetAll(false)'>Clear</button></div>"
+      +allTechs2.map(function(n,i){ return "<label style='display:flex;align-items:center;gap:8px;font-size:13px;padding:5px 0;'><input type='checkbox' data-ti='"+i+"' "+((!picked2||picked2.indexOf(n)>=0)?"checked":"")+" onchange='tiToggle("+i+",this.checked)'> "+esc(n)+"</label>"; }).join("")
+      +"</div></details></div>"
       +"<div><div style='font-size:11px;color:#64748b;margin-bottom:3px;'>Count Status</div>"
       +"<select class='inp' style='font-size:12px;' onchange='S.reportFilters.countStatus=this.value;runTruckInv();'>"
       +[{v:"all",l:"All"},{v:"completed",l:"Completed"},{v:"pending",l:"Pending"},{v:"overdue",l:"Overdue"},{v:"never",l:"Never Submitted"}]
