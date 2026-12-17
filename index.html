@@ -506,9 +506,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.46";
+const APP_VERSION = "6.16.47";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -9998,7 +9998,7 @@ async function confirmApprove(baseId){
     showToast("Order processed ✓");
     return;
   }
-  var body="Order Decision - Fox Pest Control Willamette Valley\n\n"
+  var body="Order Decision - Fox Pest Control "+(S.branchName||"Willamette Valley")+"\n\n"
     +"Technician: "+tech+"\nDecided By: "+S.managerName+"\n\n";
   if(approvedItems.length) body+="APPROVED:\n  - "+approvedItems.join("\n  - ")+"\n\n";
   if(deniedItems.length) body+="DENIED:\n  - "+deniedItems.join("\n  - ")+(reason?"\nReason: "+reason:"")+"\n\n";
@@ -11998,7 +11998,7 @@ function renderSettings(){
       {key:"restock_request",   label:"📦 Restock Request",         desc:"When a restock order is sent to the distributor"},
       {key:"restock_received",  label:"✅ Restock Received",         desc:"When a restock is marked as received"},
       {key:"tech_request",      label:"🛒 Tech Product Request",     desc:"When a tech submits a product checkout request"},
-      {key:"order_decision",    label:"📋 Order Approved/Denied",    desc:"Manager copy when tech order is decided"},
+      {key:"order_decision",    label:"📋 Order Approved/Denied (manager copy)",    desc:"Copy sent to the addresses below when a tech order is decided. The tech always gets their own email, whatever this is set to."},
       {key:"inspection",        label:"🚛 Fleet Inspection",         desc:"When a truck inspection is submitted (PDF link included)"},
       {key:"low_stock",         label:"⚠️ Low Stock Alert",          desc:"When inventory drops below threshold"},
       {key:"sign_request",      label:"✍️ Sign Request",             desc:"When a document needs signing"},
