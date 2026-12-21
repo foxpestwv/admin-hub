@@ -17,7 +17,12 @@
   <!-- Barcode Scanner -->
   <script src="https://cdn.jsdelivr.net/npm/quagga@0.12.1/dist/quagga.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.1/umd/index.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script>
+  // If the public source for the barcode reader is blocked (some work networks do this), try a copy kept in this app's own folder, then a second public source.
+  window._h5Fallback = function(){ var u = ["html5-qrcode.min.js","https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"], i = 0;
+    (function next(){ if(typeof Html5Qrcode!=="undefined" || i>=u.length) return; var t = document.createElement("script"); t.src = u[i++]; t.onload = function(){ if(typeof Html5Qrcode==="undefined") next(); }; t.onerror = next; document.head.appendChild(t); })(); };
+  </script>
+  <script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js" onerror="window._h5Fallback()"></script>
   <!-- Firebase SDK -->
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
@@ -506,9 +511,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.47";
+const APP_VERSION = "6.16.49";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4420,10 +4425,11 @@ async function rsPhoneBoot(code){
   $("rsp-send").onclick = typed; $("rsp-input").addEventListener("keydown", function(ev){ if(ev.key==="Enter") typed(); });
   var formats = (typeof Html5QrcodeSupportedFormats!=="undefined") ? [Html5QrcodeSupportedFormats.EAN_13, Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A, Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39] : undefined;
   $("rsp-cam").style.display = "block";
+  await scanWaitLib();
   if(typeof Html5Qrcode!=="undefined"){
     h5 = new Html5Qrcode("rsp-reader");
-    h5.start({facingMode:"environment"}, {fps:10, qrbox:{width:260,height:110}, aspectRatio:1.7, formatsToSupport:formats}, function(t){ accept(t); }, function(){})
-      .catch(function(err){ $("rsp-cam").style.display = "none"; st("Camera blocked or unavailable ("+((err&&err.message)||err)+"). Allow camera access for this site, or type the barcode below.", "#fb923c"); });
+    h5.start(SCAN_VIDEO, scanCfg(formats), function(t){ accept(t); }, function(){})
+      .then(function(){ scanTryFocus(h5); }).catch(function(err){ $("rsp-cam").style.display = "none"; st("Camera blocked or unavailable ("+((err&&err.message)||err)+"). Allow camera access for this site, or type the barcode below.", "#fb923c"); });
   } else if(typeof BarcodeDetector!=="undefined"){
     try {
       var video = document.createElement("video"); video.setAttribute("playsinline",""); video.muted = true; video.style.cssText = "width:100%;height:100%;object-fit:cover;"; $("rsp-reader").appendChild(video);
@@ -4432,7 +4438,7 @@ async function rsPhoneBoot(code){
       var loop = async function(){ if(over) return; try { var r = await det.detect(video); if(r.length) accept(r[0].rawValue); } catch(x){} requestAnimationFrame(loop); };
       requestAnimationFrame(loop);
     } catch(err){ $("rsp-cam").style.display = "none"; st("Camera blocked or unavailable. Allow camera access for this site, or type the barcode below.", "#fb923c"); }
-  } else { $("rsp-cam").style.display = "none"; st("Camera scanning isn't available in this browser. Type the barcode below.", "#fb923c"); }
+  } else { $("rsp-cam").style.display = "none"; st("The barcode reader did not load on this phone or network, so the camera cannot scan. Type the barcode below, or tell your admin.", "#fb923c"); }
 }
 
 function msMakeTransparent(dataUrl){
@@ -5870,7 +5876,7 @@ async function gs(fn, data){
         if(data.techEmail){
           sendEmail(data.techEmail,
             "[Fox Pest Control] Document Ready for Signature: "+data.docName,
-            "Hi "+data.techName+",\n\n"+data.createdBy+" has sent you a document to sign.\n\nDocument: "+data.docName+"\n\nPlease log into the Fox Pest Control Admin Hub to review and sign.\n\nhttps://foxpestwv.github.io/admin-hub\n\nFox Pest Control - Willamette Valley"
+            "Hi "+data.techName+",\n\n"+data.createdBy+" has sent you a document to sign.\n\nDocument: "+data.docName+"\n\nPlease log into the Fox Pest Control Admin Hub to review and sign.\n\nhttps://foxpestwv.github.io/admin-hub\n\nFox Pest Control - "+(S.branchName||"Willamette Valley")
           );
         }
         return {ok:true, id:srId};
@@ -6241,7 +6247,7 @@ async function gs(fn, data){
         // Also write to Google Sheet via Apps Script for PDF generation
         var qaResp = await fetch(EMAIL_BRIDGE, {
           method:"POST", headers:{"Content-Type":"text/plain"},
-          body: JSON.stringify({action:"writeQAData", branch:S.branch||"willamette", qaData:data.qaData, manager:data.manager, managerSig:data.managerSig||"", techEmail:data.techEmail||""})
+          body: JSON.stringify({action:"writeQAData", skipTechEmail:true, branch:S.branch||"willamette", qaData:data.qaData, manager:data.manager, managerSig:data.managerSig||"", techEmail:data.techEmail||""})
         }).then(function(r){ return r.json(); }).catch(function(e){ return {ok:false,error:e.message}; });
         return qaResp.ok ? {ok:true, id:qaId2} : qaResp;
       }
@@ -6259,7 +6265,7 @@ async function gs(fn, data){
         // Also write to Google Sheet via Apps Script for PDF generation
         var raResp = await fetch(EMAIL_BRIDGE, {
           method:"POST", headers:{"Content-Type":"text/plain"},
-          body: JSON.stringify({action:"writeRAData", branch:S.branch||"willamette", raData:data.raData, manager:data.manager, managerSig:data.managerSig||"", techEmail:data.techEmail||""})
+          body: JSON.stringify({action:"writeRAData", skipTechEmail:true, branch:S.branch||"willamette", raData:data.raData, manager:data.manager, managerSig:data.managerSig||"", techEmail:data.techEmail||""})
         }).then(function(r){ return r.json(); }).catch(function(e){ return {ok:false,error:e.message}; });
         return raResp.ok ? {ok:true, id:raId2} : raResp;
       }
@@ -8136,6 +8142,7 @@ async function handleAction(a,v,el,e){
     return;
   }
   if(a==="pdf-send-doc") { pdfSendDocument(); return; }
+  if(a==="sign-find-pdf") { signFindPdf(v); return; }
   if(a==="sign-submit-manager") { signSubmitManager(); return; }
   if(a==="sign-submit-tech") { signSubmitTech(); return; }
   if(a==="sign-use-saved") {
@@ -10054,6 +10061,13 @@ var _scannerMode = null; // "register" or "pull"
 var _scannerProductId = null;
 var _codeReader = null;
 
+// Sharper settings than the defaults: a bigger picture from the camera, a wider scan box, a faster frame rate, and the phone's own barcode reader when it has one
+var SCAN_VIDEO = {facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}};
+function scanBox(w, h){ return {width: Math.max(150, Math.floor(w*0.9)), height: Math.max(90, Math.floor(Math.min(h*0.6, w*0.5)))}; }
+function scanCfg(formats){ var c = {fps:15, qrbox:scanBox, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
+function scanTryFocus(h5){ try { var pr = h5 && h5.applyVideoConstraints ? h5.applyVideoConstraints({advanced:[{focusMode:"continuous"}]}) : null; if(pr && pr.catch) pr.catch(function(){}); } catch(e){} }
+function scanWaitLib(){ return new Promise(function(res){ var n = 0; (function chk(){ if(typeof Html5Qrcode!=="undefined" || n++>=25) return res(); setTimeout(chk, 200); })(); }); }
+function scanLibMissing(){ return typeof Html5Qrcode==="undefined" && typeof BarcodeDetector==="undefined" && typeof Quagga==="undefined"; }
 function isIOS(){
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 }
@@ -10119,6 +10133,7 @@ async function startScanner(mode, productId, callback){
     }
 
     // Use html5-qrcode for best iPhone compatibility
+    await scanWaitLib();
     if(typeof Html5Qrcode !== "undefined"){
       var scannerDiv = document.getElementById("scanner-video").parentElement;
       var h5div = document.createElement("div");
@@ -10128,25 +10143,20 @@ async function startScanner(mode, productId, callback){
       document.getElementById("scanner-video").style.display = "none";
 
       window._h5scanner = new Html5Qrcode("h5-scanner-div");
-      var h5config = {
-        fps: 10,
-        qrbox: {width:250, height:100},
-        aspectRatio: 1.7,
-        formatsToSupport: [
+      var h5config = scanCfg([
           Html5QrcodeSupportedFormats.EAN_13,
           Html5QrcodeSupportedFormats.EAN_8,
           Html5QrcodeSupportedFormats.UPC_A,
           Html5QrcodeSupportedFormats.UPC_E,
           Html5QrcodeSupportedFormats.CODE_128,
           Html5QrcodeSupportedFormats.CODE_39
-        ]
-      };
+        ]);
       window._h5scanner.start(
-        {facingMode:"environment"},
+        SCAN_VIDEO,
         h5config,
         function(decodedText){ if(_scannerActive) onBarcodeScanned(decodedText); },
         function(err){ /* ignore scan failures */ }
-      ).catch(function(e){
+      ).then(function(){ scanTryFocus(window._h5scanner); }).catch(function(e){
         document.getElementById("scanner-result").textContent = "Camera error: "+e;
       });
     } else if(typeof BarcodeDetector !== "undefined"){
@@ -10160,6 +10170,10 @@ async function startScanner(mode, productId, callback){
         if(_scannerActive) requestAnimationFrame(detect2);
       };
       requestAnimationFrame(detect2);
+    } else if(typeof Quagga === "undefined"){
+      var sr = document.getElementById("scanner-result");
+      sr.textContent = "The barcode reader did not load on this phone or network. Tell your admin, or type the code instead.";
+      sr.style.color = "#f59e0b";
     } else if(typeof Quagga !== "undefined"){
       await new Promise(function(r){ setTimeout(r,500); });
       Quagga.init({
@@ -14388,7 +14402,7 @@ function signCard(r){
       :"")
     +(r.status==="Signed"&&r.signedFileId
       ? "<a href='https://drive.google.com/file/d/"+r.signedFileId+"/view' target='_blank' style='display:inline-block;margin-top:8px;font-size:12px;color:#3b82f6;'>&#x1F4C4; View Signed Document</a>"
-      : "")
+      : (r.status==="Signed" && (r.isQA||r.isRA) ? "<button style='display:inline-block;margin-top:8px;background:none;border:none;padding:0;font-size:12px;color:#3b82f6;cursor:pointer;text-decoration:underline;' data-a='sign-find-pdf' data-v='"+esc(r.id)+"'>&#x1F50D; Find signed PDF</button>" : ""))
     +"</div>";
 }
 
@@ -14783,6 +14797,38 @@ async function pdfSendDocument(){
   }
 }
 
+// ── QA / Ride Along: who gets the signed copy ──
+// Ticked by default: the manager creating the form, plus anyone named in Notifications > QA/RA Form. Every other manager with an email can be ticked too.
+function qraChoices(req){
+  var seen = {}, list = [];
+  var add = function(e, n){ e = String(e||"").trim(); if(e && e.indexOf("@")>0 && !seen[e.toLowerCase()]){ seen[e.toLowerCase()] = 1; list.push({email:e, name:n||e}); } };
+  (S.managers||[]).forEach(function(m){ add(m.email, m.name); });
+  var nc = (S.notifConfig||{}).qa_ra_form || {};
+  String(nc.emails||"").split(/[,;\s]+/).forEach(function(e){ add(e, e); });
+  var me = (S.managers||[]).find(function(m){ return m.name===(req&&req.createdBy||S.managerName); });
+  var def = [];
+  if(me && me.email) def.push(me.email);
+  String(nc.emails||"").split(/[,;\s]+/).filter(function(e){ return e.indexOf("@")>0; }).forEach(function(e){ if(def.map(function(x){return x.toLowerCase();}).indexOf(e.toLowerCase())<0) def.push(e); });
+  return {list:list, def:def};
+}
+function qraSelected(req){ if(!Array.isArray(req.notifyTo)) req.notifyTo = qraChoices(req).def.slice(); return req.notifyTo; }
+function qraToggle(i, on){
+  var req = S._pendingSignReq; if(!req) return;
+  var c = qraChoices(req), e = (c.list[i]||{}).email; if(!e) return;
+  var cur = qraSelected(req).filter(function(x){ return x.toLowerCase()!==e.toLowerCase(); });
+  if(on) cur.push(e);
+  req.notifyTo = cur;
+}
+function qraPickerHtml(req){
+  var c = qraChoices(req), sel = qraSelected(req).map(function(x){ return x.toLowerCase(); });
+  if(!c.list.length) return "";
+  return "<div class='card' style='margin-bottom:14px;padding:12px 14px;'>"
+    +"<div style='font-weight:600;font-size:13px;margin-bottom:2px;'>Send the signed copy to</div>"
+    +"<div style='font-size:11px;color:#64748b;margin-bottom:8px;'>These managers get the signed PDF by email once the technician signs.</div>"
+    +c.list.map(function(m,i){ return "<label style='display:flex;align-items:center;gap:8px;font-size:13px;padding:5px 0;'><input type='checkbox' "+(sel.indexOf(m.email.toLowerCase())>=0?"checked":"")+" onchange='qraToggle("+i+",this.checked)'> "+esc(m.name)+(m.name!==m.email?" <span style='color:#64748b;font-size:11px;'>"+esc(m.email)+"</span>":"")+"</label>"; }).join("")
+    +"</div>";
+}
+
 function renderSignCanvas(pg, role){
   var req = S._pendingSignReq;
   var isManager = role==="manager";
@@ -14799,6 +14845,7 @@ function renderSignCanvas(pg, role){
       +"<div style='font-weight:600;'>"+esc(req.docName)+"</div>"
       +"<div style='font-size:12px;color:#64748b;margin-top:2px;'>"+esc(req.techName)+" &bull; "+fd(req.date)+"</div>"
       +"</div>":"")
+    +((isManager && req && (req.isQA||req.isRA)) ? qraPickerHtml(req) : "")
     // Check if saved signature exists
     +(S._savedManagerSig&&isManager
       ? "<div style='margin-bottom:12px;'>"
@@ -15298,7 +15345,8 @@ async function signSubmitManager(){
       isQA: req.isQA||false,
       isRA: req.isRA||false,
       qaData: req.qaData||null,
-      raData: req.raData||null
+      raData: req.raData||null,
+      notifyTo: (req.isQA||req.isRA) ? qraSelected(req).join(",") : ""
     });
 
     if(result && result.ok){
@@ -15320,6 +15368,25 @@ async function signSubmitManager(){
     alert("Error: "+e.message);
     if(btn){ btn.disabled=false; btn.textContent="Send to Tech for Signature →"; }
   }
+}
+
+// A signed QA / Ride Along form saved before links were kept: look for its PDF in the branch's completed-forms folder (named QA_<tech>_<date>.pdf)
+async function signFindPdf(id){
+  var r = (S.signRequests||[]).find(function(x){ return x.id===id; }); if(!r) return;
+  showToast("Looking for the PDF...");
+  try {
+    var resp = await fetch(EMAIL_BRIDGE, {method:"POST", headers:{"Content-Type":"text/plain"}, body: JSON.stringify({action:"findSignedForm", branch:S.branch||"willamette", techName:r.techName||"", isQA:!!r.isQA})});
+    var j = await resp.json();
+    var files = (j && j.files) || [];
+    if(!j || !j.ok){ alert("Could not search the folder: "+((j&&j.error)||"unknown error")); return; }
+    if(!files.length){ alert("No signed PDF for "+(r.techName||"this technician")+" was found in the completed forms folder."); return; }
+    var want = Date.parse(r.signedDate||r.date)||0, best = files[0], bd = Infinity;
+    files.forEach(function(f){ var d = Math.abs(Date.parse(f.created)-want); if(d<bd){ bd = d; best = f; } });
+    r.signedFileId = best.id; save();
+    gs("updateSignRequest", {id:r.id, signedFileId:best.id}).catch(function(){});
+    renderSign(true);
+    window.open("https://drive.google.com/file/d/"+best.id+"/view", "_blank");
+  } catch(e){ alert("Could not search the folder: "+e.message); }
 }
 
 var _techSigSubmitting = false;
@@ -15366,6 +15433,11 @@ async function signSubmitTech(){
       // Step 2: For QA/RA use Apps Script; for multi-sign embed fields and save PDF
       if((req.isQA||req.isRA) && !req._bridgeCalled){
         req._bridgeCalled = true;
+        // the manager's signature is kept in a separate record when it is large: fetch it before it goes onto the PDF
+        if(!req.managerSig || String(req.managerSig).indexOf("STORED_SEPARATELY")>=0){
+          try { var msd = await fbGet("signatureSigs", req.id+"_mgr"); if(msd && msd.sig) req.managerSig = msd.sig; } catch(e){ console.warn("Manager signature fetch:", e.message); }
+        }
+        var qraTo = String(req.notifyTo||"").trim() || getNotifEmails("qa_ra_form") || (S.managers||[]).map(function(m){return m.email;}).filter(Boolean).join(",") || "";
         fetch(EMAIL_BRIDGE, {
           method:"POST", headers:{"Content-Type":"text/plain"},
           body: JSON.stringify({
@@ -15375,13 +15447,21 @@ async function signSubmitTech(){
             techEmail: req.techEmail||"",
             techSig: sigData,
             managerSig: req.managerSig||"",
-            managerEmail: getNotifEmails("qa_ra_form") || (S.managers||[]).map(function(m){return m.email;}).filter(Boolean).join(",") || (S.branch==="spokane"?"michael.grow@fox-marketingservices.com":"john.kluttz@fox-marketingservices.com"),
+            requestId: req.id,
+            managerEmail: qraTo,
             isQA: req.isQA||false,
             isRA: req.isRA||false,
             docName: req.docName||"",
             createdBy: req.createdBy||S.managerName
           })
-        }).then(function(r){ return r.json(); }).catch(function(e){ console.warn("Bridge:", e.message); });
+        }).then(function(r){ return r.json(); }).then(function(j){
+          // keep the link to the finished PDF so managers can open it from the Documents list
+          if(j && j.signedFileId){
+            var lr = (S.signRequests||[]).find(function(x){ return x.id===req.id; });
+            if(lr){ lr.signedFileId = j.signedFileId; save(); }
+            gs("updateSignRequest", {id:req.id, signedFileId:j.signedFileId}).catch(function(){});
+          }
+        }).catch(function(e){ console.warn("Bridge:", e.message); });
       } else if(req.isMultiSign && !req._bridgeCalled){
         req._bridgeCalled = true;
         (async function(){
