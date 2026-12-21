@@ -511,9 +511,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.51";
+const APP_VERSION = "6.16.52";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.51":"Barcode scanner: aim box and moving bar now sit in the middle of the picture and read exactly where shown, so you can hold the phone back from small barcodes","6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
+const APP_NOTES = {"6.16.52":"Barcode scanner: now reads small barcodes (reads the full-detail camera picture), shorter aim box, faster moving bar","6.16.51":"Barcode scanner: aim box and moving bar now sit in the middle of the picture and read exactly where shown, so you can hold the phone back from small barcodes","6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -10064,8 +10064,8 @@ var _codeReader = null;
 
 // Sharper settings than the defaults: a bigger picture from the camera, a wider scan box, a faster frame rate, and the phone's own barcode reader when it has one
 var SCAN_VIDEO = {facingMode:"environment"};                       // the reader accepts exactly one setting here; the sharper picture settings go in scanCfg below
-function scanBox(w, h){ return {width: Math.max(150, Math.floor(w*0.9)), height: Math.max(90, Math.floor(Math.min(h*0.6, w*0.5)))}; }
-function scanCfg(formats){ var c = {fps:15, qrbox:scanBox, videoConstraints:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}}, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
+function scanBox(w, h){ return {width: Math.max(150, Math.floor(w*0.9)), height: Math.max(80, Math.floor(Math.min(h*0.6, w*0.3)))}; }
+function scanCfg(formats){ var c = {fps:10, qrbox:scanBox, videoConstraints:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}}, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
 function scanFrame(view, host){
   // The reader makes its own video as tall as the phone's picture. Show the middle of it (not the top) and draw the aim box exactly where it reads.
   if(!document.getElementById("scan-css")){ var st = document.createElement("style"); st.id = "scan-css"; st.textContent = "#qr-shaded-region > div{display:none !important;} #h5-scanner-div,#rsp-host{border:none !important;} #h5-scanner-div video,#rsp-host video{display:block;width:100% !important;}"; document.head.appendChild(st); }
@@ -10073,16 +10073,19 @@ function scanFrame(view, host){
   var cs = "position:absolute;width:24px;height:24px;border:0 solid #f59e0b;";
   ret.innerHTML = '<div style="'+cs+'top:0;left:0;border-top-width:3px;border-left-width:3px;border-radius:3px 0 0 0"></div><div style="'+cs+'top:0;right:0;border-top-width:3px;border-right-width:3px;border-radius:0 3px 0 0"></div><div style="'+cs+'bottom:0;left:0;border-bottom-width:3px;border-left-width:3px;border-radius:0 0 0 3px"></div><div style="'+cs+'bottom:0;right:0;border-bottom-width:3px;border-right-width:3px;border-radius:0 0 3px 0"></div><div style="position:absolute;left:4px;right:4px;top:0;height:2px;background:#f59e0b;box-shadow:0 0 6px #f59e0b"></div>';
   view.appendChild(ret);
-  var bar = ret.lastChild, boxH = 90, pos = 0, dir = 1;
-  host.style.position = "absolute"; host.style.left = "0"; host.style.width = "100%";
+  var bar = ret.lastChild;
+  // The reader looks at the picture at the size it is SHOWN on screen, which shrinks a small barcode to a few pixels.
+  // So the reader's picture is laid out at full camera size (1080 wide) and scaled down for display; it then reads the full-detail picture.
+  var BIG = 1080, boxH = 90;
   var place = function(){
     var v = host.querySelector("video"); if(!v || !v.clientHeight) return;
-    var vh = view.clientHeight, ch = v.clientHeight;
+    var sc = view.clientWidth / BIG, vh = view.clientHeight, ch = v.clientHeight * sc;
+    host.style.position = "absolute"; host.style.left = "0"; host.style.width = BIG+"px"; host.style.transformOrigin = "0 0"; host.style.transform = "scale("+sc+")";
     host.style.top = Math.round((vh-ch)/2) + "px";                    // middle of the picture, not the top
     var vr = view.getBoundingClientRect(), x, y, w, h, sh = host.querySelector("#qr-shaded-region");
     if(sh && sh.getBoundingClientRect().width){
       var r = sh.getBoundingClientRect(), c = getComputedStyle(sh);
-      var bl = parseFloat(c.borderLeftWidth)||0, br = parseFloat(c.borderRightWidth)||0, bt = parseFloat(c.borderTopWidth)||0, bb = parseFloat(c.borderBottomWidth)||0;
+      var bl = (parseFloat(c.borderLeftWidth)||0)*sc, br = (parseFloat(c.borderRightWidth)||0)*sc, bt = (parseFloat(c.borderTopWidth)||0)*sc, bb = (parseFloat(c.borderBottomWidth)||0)*sc;
       x = r.left-vr.left+bl; y = r.top-vr.top+bt; w = r.width-bl-br; h = r.height-bt-bb;
     } else { w = Math.floor(view.clientWidth*0.9); h = 100; x = (view.clientWidth-w)/2; y = (vh-h)/2; }
     ret.style.left = x+"px"; ret.style.top = y+"px"; ret.style.width = w+"px"; ret.style.height = h+"px"; ret.style.display = "block"; boxH = h;
@@ -10091,7 +10094,7 @@ function scanFrame(view, host){
     if(!host.isConnected){ clearInterval(t1); clearInterval(t2); ret.remove(); return; }
     if(++n < 40 || n % 6 === 0) place();
   }, 100);
-  var t2 = setInterval(function(){ pos += dir*2; if(pos >= boxH-3){ pos = boxH-3; dir = -1; } if(pos <= 0){ pos = 0; dir = 1; } bar.style.top = pos+"px"; }, 20);
+  var t2 = setInterval(function(){ var ph = (Date.now() % 1200) / 600; if(ph > 1) ph = 2 - ph; bar.style.top = Math.round(ph * Math.max(0, boxH-3)) + "px"; }, 16);   // one sweep every 1.2 seconds (decoration only: the whole box is read at once)
   return ret;
 }
 function scanTryFocus(h5){ try { var pr = h5 && h5.applyVideoConstraints ? h5.applyVideoConstraints({advanced:[{focusMode:"continuous"}]}) : null; if(pr && pr.catch) pr.catch(function(){}); } catch(e){} }
