@@ -511,9 +511,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.50";
+const APP_VERSION = "6.16.51";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
+const APP_NOTES = {"6.16.51":"Barcode scanner: aim box and moving bar now sit in the middle of the picture and read exactly where shown, so you can hold the phone back from small barcodes","6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4268,7 +4268,7 @@ async function rsPhoneBoot(code){
   wrap.innerHTML = "<div style='max-width:460px;margin:0 auto;'><div style='font-size:12px;color:#f59e0b;letter-spacing:3px;font-weight:700;'>FOX PEST CONTROL</div>"
     +"<div style='font-size:22px;font-weight:800;margin:4px 0 12px;'>📱 Phone Scanner</div>"
     +"<div id='rsp-status' style='font-size:14px;color:#94a3b8;margin-bottom:12px;'>Connecting...</div>"
-    +"<div id='rsp-cam' style='display:none;'><div id='rsp-reader' style='width:100%;max-width:360px;height:240px;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;'></div></div>"
+    +"<div id='rsp-cam' style='display:none;'><div id='rsp-reader' style='position:relative;width:100%;max-width:360px;height:260px;margin:0 auto;background:#000;border-radius:12px;overflow:hidden;'><div id='rsp-host'></div></div></div>"
     +"<div id='rsp-last' style='margin:14px 0 2px;font-size:14px;color:#94a3b8;min-height:20px;'></div>"
     +"<div id='rsp-result' style='font-size:18px;font-weight:800;min-height:26px;'></div><div id='rsp-prod'></div><div id='rsp-count' style='font-size:13px;color:#64748b;margin-top:4px;'></div>"
     +"<div id='rsp-manual' style='display:none;margin-top:16px;gap:6px;justify-content:center;'><input id='rsp-input' autocomplete='off' placeholder='Or type a barcode' style='flex:1;max-width:240px;padding:10px;border-radius:8px;border:1px solid #1e3a5f;background:#0f2040;color:#e2e8f0;font-size:15px;'>"
@@ -4427,7 +4427,8 @@ async function rsPhoneBoot(code){
   $("rsp-cam").style.display = "block";
   await scanWaitLib();
   if(typeof Html5Qrcode!=="undefined"){
-    h5 = new Html5Qrcode("rsp-reader");
+    var rv = $("rsp-reader"); rv.style.height = Math.max(220, Math.min(340, window.innerHeight - 380)) + "px"; scanFrame(rv, $("rsp-host"));
+    h5 = new Html5Qrcode("rsp-host");
     h5.start({facingMode:"environment"}, scanCfg(formats), function(t){ accept(t); }, function(){})
       .then(function(){ scanTryFocus(h5); }).catch(function(err){ $("rsp-cam").style.display = "none"; st("Camera blocked or unavailable ("+((err&&err.message)||err)+"). Allow camera access for this site, or type the barcode below.", "#fb923c"); });
   } else if(typeof BarcodeDetector!=="undefined"){
@@ -10065,6 +10066,34 @@ var _codeReader = null;
 var SCAN_VIDEO = {facingMode:"environment"};                       // the reader accepts exactly one setting here; the sharper picture settings go in scanCfg below
 function scanBox(w, h){ return {width: Math.max(150, Math.floor(w*0.9)), height: Math.max(90, Math.floor(Math.min(h*0.6, w*0.5)))}; }
 function scanCfg(formats){ var c = {fps:15, qrbox:scanBox, videoConstraints:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}}, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
+function scanFrame(view, host){
+  // The reader makes its own video as tall as the phone's picture. Show the middle of it (not the top) and draw the aim box exactly where it reads.
+  if(!document.getElementById("scan-css")){ var st = document.createElement("style"); st.id = "scan-css"; st.textContent = "#qr-shaded-region > div{display:none !important;} #h5-scanner-div,#rsp-host{border:none !important;} #h5-scanner-div video,#rsp-host video{display:block;width:100% !important;}"; document.head.appendChild(st); }
+  var ret = document.createElement("div"); ret.style.cssText = "position:absolute;z-index:5;pointer-events:none;display:none;";
+  var cs = "position:absolute;width:24px;height:24px;border:0 solid #f59e0b;";
+  ret.innerHTML = '<div style="'+cs+'top:0;left:0;border-top-width:3px;border-left-width:3px;border-radius:3px 0 0 0"></div><div style="'+cs+'top:0;right:0;border-top-width:3px;border-right-width:3px;border-radius:0 3px 0 0"></div><div style="'+cs+'bottom:0;left:0;border-bottom-width:3px;border-left-width:3px;border-radius:0 0 0 3px"></div><div style="'+cs+'bottom:0;right:0;border-bottom-width:3px;border-right-width:3px;border-radius:0 0 3px 0"></div><div style="position:absolute;left:4px;right:4px;top:0;height:2px;background:#f59e0b;box-shadow:0 0 6px #f59e0b"></div>';
+  view.appendChild(ret);
+  var bar = ret.lastChild, boxH = 90, pos = 0, dir = 1;
+  host.style.position = "absolute"; host.style.left = "0"; host.style.width = "100%";
+  var place = function(){
+    var v = host.querySelector("video"); if(!v || !v.clientHeight) return;
+    var vh = view.clientHeight, ch = v.clientHeight;
+    host.style.top = Math.round((vh-ch)/2) + "px";                    // middle of the picture, not the top
+    var vr = view.getBoundingClientRect(), x, y, w, h, sh = host.querySelector("#qr-shaded-region");
+    if(sh && sh.getBoundingClientRect().width){
+      var r = sh.getBoundingClientRect(), c = getComputedStyle(sh);
+      var bl = parseFloat(c.borderLeftWidth)||0, br = parseFloat(c.borderRightWidth)||0, bt = parseFloat(c.borderTopWidth)||0, bb = parseFloat(c.borderBottomWidth)||0;
+      x = r.left-vr.left+bl; y = r.top-vr.top+bt; w = r.width-bl-br; h = r.height-bt-bb;
+    } else { w = Math.floor(view.clientWidth*0.9); h = 100; x = (view.clientWidth-w)/2; y = (vh-h)/2; }
+    ret.style.left = x+"px"; ret.style.top = y+"px"; ret.style.width = w+"px"; ret.style.height = h+"px"; ret.style.display = "block"; boxH = h;
+  };
+  var n = 0, t1 = setInterval(function(){
+    if(!host.isConnected){ clearInterval(t1); clearInterval(t2); ret.remove(); return; }
+    if(++n < 40 || n % 6 === 0) place();
+  }, 100);
+  var t2 = setInterval(function(){ pos += dir*2; if(pos >= boxH-3){ pos = boxH-3; dir = -1; } if(pos <= 0){ pos = 0; dir = 1; } bar.style.top = pos+"px"; }, 20);
+  return ret;
+}
 function scanTryFocus(h5){ try { var pr = h5 && h5.applyVideoConstraints ? h5.applyVideoConstraints({advanced:[{focusMode:"continuous"}]}) : null; if(pr && pr.catch) pr.catch(function(){}); } catch(e){} }
 function scanWaitLib(){ return new Promise(function(res){ var n = 0; (function chk(){ if(typeof Html5Qrcode!=="undefined" || n++>=25) return res(); setTimeout(chk, 200); })(); }); }
 function scanLibMissing(){ return typeof Html5Qrcode==="undefined" && typeof BarcodeDetector==="undefined" && typeof Quagga==="undefined"; }
@@ -10089,7 +10118,7 @@ async function startScanner(mode, productId, callback){
   var vw = window.innerWidth;
   var w = Math.min(vw - 32, 380);
   var left = (vw - w) / 2;
-  var top3 = Math.max(70, (window.innerHeight - 400) / 2);
+  var top3 = Math.max(60, (window.innerHeight - 520) / 2);
   overlay.style.cssText = [
     "display:flex",
     "flex-direction:column",
@@ -10136,11 +10165,16 @@ async function startScanner(mode, productId, callback){
     await scanWaitLib();
     if(typeof Html5Qrcode !== "undefined"){
       var scannerDiv = document.getElementById("scanner-video").parentElement;
+      scannerDiv.style.height = Math.max(220, Math.min(320, window.innerHeight - 330)) + "px";
       var h5div = document.createElement("div");
       h5div.id = "h5-scanner-div";
-      h5div.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%;";
+      h5div.style.cssText = "position:absolute;top:0;left:0;width:100%;";
       scannerDiv.appendChild(h5div);
       document.getElementById("scanner-video").style.display = "none";
+      try { scannerDiv.querySelector("div").style.display = "none"; } catch(e){}        // the old fixed aim box; the new one follows the real reading area
+      // the reader opens the camera itself; release the first one so the two do not fight over focus and picture size
+      try { if(_scannerStream){ _scannerStream.getTracks().forEach(function(t){ t.stop(); }); _scannerStream = null; } } catch(e){}
+      scanFrame(scannerDiv, h5div);
 
       window._h5scanner = new Html5Qrcode("h5-scanner-div");
       var h5config = scanCfg([
@@ -10203,6 +10237,7 @@ function stopScanner(){
         var h5div = document.getElementById("h5-scanner-div");
         if(h5div) h5div.remove();
         document.getElementById("scanner-video").style.display = "";
+        try { var sv = document.getElementById("scanner-video").parentElement; var ob = sv.querySelector("div"); if(ob) ob.style.display = ""; } catch(e){}
       }).catch(function(){});
     }
   } catch(e){}
