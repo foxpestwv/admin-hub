@@ -511,9 +511,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.49";
+const APP_VERSION = "6.16.50";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents"};
+const APP_NOTES = {"6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -4428,7 +4428,7 @@ async function rsPhoneBoot(code){
   await scanWaitLib();
   if(typeof Html5Qrcode!=="undefined"){
     h5 = new Html5Qrcode("rsp-reader");
-    h5.start(SCAN_VIDEO, scanCfg(formats), function(t){ accept(t); }, function(){})
+    h5.start({facingMode:"environment"}, scanCfg(formats), function(t){ accept(t); }, function(){})
       .then(function(){ scanTryFocus(h5); }).catch(function(err){ $("rsp-cam").style.display = "none"; st("Camera blocked or unavailable ("+((err&&err.message)||err)+"). Allow camera access for this site, or type the barcode below.", "#fb923c"); });
   } else if(typeof BarcodeDetector!=="undefined"){
     try {
@@ -10062,9 +10062,9 @@ var _scannerProductId = null;
 var _codeReader = null;
 
 // Sharper settings than the defaults: a bigger picture from the camera, a wider scan box, a faster frame rate, and the phone's own barcode reader when it has one
-var SCAN_VIDEO = {facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}};
+var SCAN_VIDEO = {facingMode:"environment"};                       // the reader accepts exactly one setting here; the sharper picture settings go in scanCfg below
 function scanBox(w, h){ return {width: Math.max(150, Math.floor(w*0.9)), height: Math.max(90, Math.floor(Math.min(h*0.6, w*0.5)))}; }
-function scanCfg(formats){ var c = {fps:15, qrbox:scanBox, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
+function scanCfg(formats){ var c = {fps:15, qrbox:scanBox, videoConstraints:{facingMode:"environment", width:{ideal:1920}, height:{ideal:1080}}, experimentalFeatures:{useBarCodeDetectorIfSupported:true}}; if(formats) c.formatsToSupport = formats; return c; }
 function scanTryFocus(h5){ try { var pr = h5 && h5.applyVideoConstraints ? h5.applyVideoConstraints({advanced:[{focusMode:"continuous"}]}) : null; if(pr && pr.catch) pr.catch(function(){}); } catch(e){} }
 function scanWaitLib(){ return new Promise(function(res){ var n = 0; (function chk(){ if(typeof Html5Qrcode!=="undefined" || n++>=25) return res(); setTimeout(chk, 200); })(); }); }
 function scanLibMissing(){ return typeof Html5Qrcode==="undefined" && typeof BarcodeDetector==="undefined" && typeof Quagga==="undefined"; }
