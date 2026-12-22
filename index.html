@@ -512,9 +512,9 @@ function load(){
 }
 
 // ─── App Version ─────────────────────────────────────────────────────────────
-const APP_VERSION = "6.16.55";
+const APP_VERSION = "6.16.57";
 // What's new, in plain words, shown in the yellow update banner. One line, newest last; add a line for every release. Keep this on ONE line.
-const APP_NOTES = {"6.16.55":"Barcode scanner: new Mode button for sideways barcodes and hard-to-read barcodes (boosts contrast)","6.16.54":"Barcode scanner: stays on screen and keeps working when the phone is turned sideways","6.16.53":"Barcode scanner: product lookup now answers instantly from the phone (no more long waits), and good UPC reads are accepted on the first read","6.16.52":"Barcode scanner: now reads small barcodes (reads the full-detail camera picture), shorter aim box, faster moving bar","6.16.51":"Barcode scanner: aim box and moving bar now sit in the middle of the picture and read exactly where shown, so you can hold the phone back from small barcodes","6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
+const APP_NOTES = {"6.16.57":"QA and Ride Along: each signed PDF now carries its own customer and answers (two forms at once no longer mix)","6.16.56":"Checkout scanning: a big green popup says the product was successfully added to your cart","6.16.55":"Barcode scanner: new Mode button for sideways barcodes and hard-to-read barcodes (boosts contrast)","6.16.54":"Barcode scanner: stays on screen and keeps working when the phone is turned sideways","6.16.53":"Barcode scanner: product lookup now answers instantly from the phone (no more long waits), and good UPC reads are accepted on the first read","6.16.52":"Barcode scanner: now reads small barcodes (reads the full-detail camera picture), shorter aim box, faster moving bar","6.16.51":"Barcode scanner: aim box and moving bar now sit in the middle of the picture and read exactly where shown, so you can hold the phone back from small barcodes","6.16.32":"Spend by Month report now accounts for audit corrections; Adjustment History report fixed","6.16.33":"Emails now show the manager's name and replies go to them","6.16.34":"Sign-in always starts at branch selection","6.16.35":"Option to save your email on this device","6.16.36":"Branch list loads reliably at sign-in","6.16.37":"Update banner now shows what changed","6.16.38":"Signed documents are grouped by year and month and fold away","6.16.39":"Adjustment History can be filtered by reason","6.16.40":"Adjustment History shows how many entries match and can show more; Spend by Month shows a data check","6.16.41":"Adjustment History flags repeated entries and shows an entry's stored details when tapped","6.16.42":"Older inventory history is read correctly (reasons restored, repeats hidden) so Spend by Month works for earlier months","6.16.43":"Corrected how older inventory entries are repaired (quantities were wrong in 6.16.42)","6.16.44":"Counting or receiving with a phone: scan, type the number on the phone, it saves, then scan the next one","6.16.45":"Phone counting lets you pick the reason and whether the number is a new total or an amount to add","6.16.46":"Truck Inventory Summary lets you pick any group of technicians","6.16.47":"Order decision emails show the correct branch name; notification settings explain the manager copy","6.16.48":"Barcode scanning is sharper on iPhones and tells you if the reader could not load","6.16.49":"QA and Ride Along forms: choose which managers get the signed copy, one PDF per form with both signatures, and a link to each signed form in Documents","6.16.50":"Fixed the camera not opening for barcode scanning"};
 function isLowStock(p){ if(!p||p.lowOff) return false; return (Number(p.qty)||0) <= (Number(p.lowAt)||0); }
 
 function normProdName(s){ return String(s||"").replace(/\s+/g," ").trim().toLowerCase(); }
@@ -3744,6 +3744,18 @@ function scanFindProduct(code){
     return pu===raw || scanNorm(pu)===cn || pu===cn || scanNorm(pu)===raw;      // exact, or ignoring leading zeros (UPC-A vs EAN-13)
   }) || null;
 }
+function scanSuccessPop(title, sub){
+  // a big, unmissable "it worked" card; it never blocks the camera, and a new scan replaces it
+  try {
+    var old = document.getElementById("scan-pop"); if(old) old.remove();
+    var el = document.createElement("div"); el.id = "scan-pop";
+    el.style.cssText = "position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);width:min(86vw,340px);background:#052e16;border:3px solid #22c55e;border-radius:18px;padding:18px 16px;text-align:center;z-index:1000005;pointer-events:none;box-shadow:0 10px 40px rgba(0,0,0,.65);color:#fff;";
+    el.innerHTML = "<div style='font-size:46px;line-height:1;color:#22c55e;'>✓</div><div style='font-size:18px;font-weight:800;margin-top:8px;word-break:break-word;'>"+esc(title)+"</div>"+(sub?"<div style='font-size:14px;color:#bbf7d0;margin-top:6px;'>"+esc(sub)+"</div>":"");
+    document.body.appendChild(el);
+    try { if(navigator.vibrate) navigator.vibrate(60); } catch(x){}
+    setTimeout(function(){ if(el.parentNode) el.remove(); }, 1800);
+  } catch(x){}
+}
 function scanValidCode(c){ var t = String(c||"").trim(); return /^\d{6,14}$/.test(t) || /^[A-Za-z0-9\-]{6,20}$/.test(t); }
 function scanBeep(kind){
   try {
@@ -3943,7 +3955,8 @@ async function rsHandleScan(code, qty, meta){
     var cq = Math.max(1, parseInt(qty)||1);
     S.cart[p.id] = (S.cart[p.id]||0)+cq; lsSet("hub:cart", S.cart); updateCartBadge();
     rs.cart[p.id] = (rs.cart[p.id]||0)+cq;
-    rsReport(true, "✓ "+p.name+" (cart: "+S.cart[p.id]+")", p);
+    rsReport(true, "✓ "+p.name+" (cart: "+S.cart[p.id]+")", p, {added:true, cartQty:S.cart[p.id]});
+    scanSuccessPop(p.name+" successfully added to your cart", "In your cart: "+S.cart[p.id]);
     if(S.tab==="checkout") renderCheckout();
   } else if(rs.kind==="count"){
     if(meta && meta.apply && qty!==undefined && qty!==null){                 // the phone typed the number: save it now, then the next scan
@@ -4320,6 +4333,7 @@ async function rsPhoneBoot(code){
       $("rsp-result").textContent = dd.result.text || ""; $("rsp-result").style.color = dd.result.ok ? "#22c55e" : "#fb923c";
       var pr = dd.result.product;
       if(dd.result.ask && pr && pkind==="count") askCount(dd.result);
+      if(dd.result.added && dd.result.ok && pr) scanSuccessPop(pr.name+" successfully added to your cart", "In your cart: "+(dd.result.cartQty||1));
       if(pr){
         var sc = pr.qty<=0 ? "#ef4444" : isLowStock(pr) ? "#f59e0b" : "#22c55e", box = "background:#0a1628;border-radius:10px;padding:10px 6px;";
         $("rsp-prod").innerHTML = "<div style='margin:10px auto 0;max-width:360px;background:#0f2040;border:1px solid #1e3a5f;border-radius:14px;padding:14px;text-align:left;'>"
@@ -15559,6 +15573,8 @@ async function signSubmitTech(){
             techSig: sigData,
             managerSig: req.managerSig||"",
             requestId: req.id,
+            qaData: req.isQA ? (req.qaData||null) : null,         // this form's own answers: the PDF is made from them, not from whatever is on the shared sheet
+            raData: req.isRA ? (req.raData||null) : null,
             managerEmail: qraTo,
             isQA: req.isQA||false,
             isRA: req.isRA||false,
